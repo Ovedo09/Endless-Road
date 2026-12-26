@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Endless Road</title>
+<style>
+  html, body { margin:0; height:100%; background:#05030a; overflow:hidden; }
+  canvas { display:block; width:100vw; height:100vh; }
+
+  /* ---- pause button ---- */
+  #pauseBtn {
+    position:fixed; top:12px; right:12px; z-index:10;
+    width:42px; height:42px; border:none; border-radius:12px;
+    background:rgba(255,255,255,0.12); color:#fff; font-size:18px;
+    cursor:pointer; backdrop-filter:blur(4px);
+  }
+  #pauseBtn:hover { background:rgba(255,255,255,0.22); }
+
+  /* ---- pause / settings menu ---- */
+  #pauseMenu {
+    position:fixed; inset:0; z-index:20; display:none;
+    align-items:center; justify-content:center;
+    background:rgba(5,3,10,0.55); backdrop-filter:blur(3px);
+  }
+  #pauseMenu.open { display:flex; }
+  .panel {
+    width:min(340px, 88vw); padding:22px 24px; border-radius:16px;
+    background:rgba(18,16,30,0.92); color:#e8e6f0;
+    font:14px system-ui, sans-serif; box-shadow:0 12px 40px rgba(0,0,0,0.5);
+  }
+  .panel h2 { margin:0 0 4px; font-size:20px; font-weight:600; }
+  .panel .sub { margin:0 0 16px; font-size:12px; opacity:0.55; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:11px 0; }
+  .row label { flex:1; }
+  .panel select {
+    background:#26233a; color:#e8e6f0; border:1px solid #3a3654;
+    border-radius:8px; padding:6px 8px; font:13px system-ui, sans-serif;
+  }
+  .panel input[type="range"] { width:140px; accent-color:#e08a3c; }
+  .panel input[type="checkbox"] { width:18px; height:18px; accent-color:#e08a3c; }
+  .toggleBtn {
+    background:#26233a; color:#e8e6f0; border:1px solid #3a3654;
+    border-radius:8px; padding:6px 12px; font:600 13px system-ui, sans-serif;
+    cursor:pointer; min-width:64px;
+  }
+  .toggleBtn:hover { background:#332f4c; }
+  .resumeBtn {
+    width:100%; margin-top:16px; padding:10px; border:none; border-radius:10px;
+    background:#e08a3c; color:#1a1026; font:600 15px system-ui, sans-serif; cursor:pointer;
+  }
+  .resumeBtn:hover { background:#f09a4c; }
+  .hint { margin:10px 0 0; text-align:center; font-size:11px; opacity:0.45; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<button id="pauseBtn" title="Pause (Esc)">⏸</button>
+<div id="pauseMenu">
+  <div class="panel">
+    <h2>Paused</h2>
+    <p class="sub">the road will wait for you</p>
+
+    <div class="row">
+      <label for="timeSel">Time of day</label>
+      <select id="timeSel">
+        <option value="-1" selected>Auto (cycle)</option>
+        <option value="3">Day</option>
+        <option value="0">Dusk</option>
+        <option value="1">Night</option>
+        <option value="2">Dawn</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label for="musicChk">Music</label>
+      <input type="checkbox" id="musicChk">
+    </div>
+
+    <div class="row">
+      <label for="volRange">Volume</label>
+      <input type="range" id="volRange" min="0" max="100" value="55">
+    </div>
+
+    <div class="row">
+      <label>Speed units</label>
+      <button class="toggleBtn" id="unitBtn">km/h</button>
+    </div>
+
+    <button class="resumeBtn" id="resumeBtn">Resume driving</button>
+    <p class="hint">Esc or P also toggles pause</p>
+  </div>
+</div>
+<script>
+"use strict";
+/* ============================================================
+   ENDLESS ROAD — a chill pseudo-3D endless driver
+   Controls:  ← → or A/D steer · ↑/W gas · ↓/S brake
+              SPACE/B handbrake (stay parked wherever you like)
+              M music · H horn · F fullscreen · Esc/P pause
+   On touch: hold left / right side of the screen to steer,
+             or tap the ⏸ button for the pause menu.
+   ============================================================ */
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = 960, H = 540, DPR = 1;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width  = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener("resize", resize);
+resize();
+
+/* ---------------- utils ---------------- */
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, p) => a + (b - a) * p;
+const easeIn = (a, b, p) => a + (b - a) * p * p;
+const easeInOut = (a, b, p) => a + (b - a) * (-Math.cos(p * Math.PI) / 2 + 0.5);
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(20261226);
+const hexRGB = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+const mixRGB = (a, b, t) => [lerp(a[0],b[0],t), lerp(a[1],b[1],t), lerp(a[2],b[2],t)];
+const css = (c, a) => a === undefined
+  ? `rgb(${c[0]|0},${c[1]|0},${c[2]|0})`
+  : `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+const shade = (c, f) => [c[0]*f, c[1]*f, c[2]*f];
+
+/* ---------------- constants ---------------- */
+const SEG_LEN   = 200;
+const RUMBLE    = 3;                 // segments per rumble stripe
+const ROAD_W    = 2000;              // half-width of road, world units
+const CAMERA_H  = 1050;
+const FOV       = 100;
+const CAMERA_DEPTH = 1 / Math.tan((FOV / 2) * Math.PI / 180);
+const PLAYER_Z  = CAMERA_H * CAMERA_DEPTH;
+const DRAW_DIST = 240;
+const FOG_DENSITY = 4;
+
+const MAX_SPEED   = SEG_LEN * 60;    // 12000 u/s
+const CRUISE      = MAX_SPEED * 0.52;
+const ACCEL       = MAX_SPEED / 4.5;
+const BRAKING     = -MAX_SPEED;
+const DECEL       = -MAX_SPEED / 5;
+const OFFROAD_DECEL = -MAX_SPEED / 2;
+const OFFROAD_LIMIT = MAX_SPEED / 4;
+const CENTRIFUGAL = 0.32;
+
+/* ---------------- palettes (theme cycle) ---------------- */
+const THEMES = [
+  { name:"dusk",  sky0:"#3b1657", sky1:"#f2814f", fog:"#c96a52", stars:0,
+    grass0:"#4a3d55", grass1:"#443850", rumble0:"#e8e0d0", rumble1:"#8a2f3c",
+    road0:"#3a3742", road1:"#35323d", lane:"#e8e0d0", sun:"#ffd9a0", tree:"#241d33" },
+  { name:"night", sky0:"#040414", sky1:"#1a2247", fog:"#131a33", stars:1,
+    grass0:"#141a2c", grass1:"#111626", rumble0:"#c9c9d4", rumble1:"#44507a",
+    road0:"#191c28", road1:"#161923", lane:"#b9bdcc", sun:"#e8ecff", tree:"#0a0d18" },
+  { name:"dawn",  sky0:"#7f9cc9", sky1:"#ffd9b0", fog:"#e8cdb4", stars:0,
+    grass0:"#5d7a52", grass1:"#567249", rumble0:"#f2ede0", rumble1:"#b0524f",
+    road0:"#4a4750", road1:"#454249", lane:"#f2ede0", sun:"#fff2c9", tree:"#2f4030" },
+  { name:"day",   sky0:"#3f7fd4", sky1:"#a8d4f0", fog:"#bcd8ea", stars:0,
+    grass0:"#4f8a44", grass1:"#488040", rumble0:"#f5f5f0", rumble1:"#c04545",
+    road0:"#525058", road1:"#4c4a52", lane:"#f5f5f0", sun:"#fffbe0", tree:"#2c5530" },
+];
+const PAL_KEYS = ["sky0","sky1","fog","grass0","grass1","rumble0","rumble1","road0","road1","lane","sun","tree"];
+for (const t of THEMES) for (const k of PAL_KEYS) t[k+"C"] = hexRGB(t[k]);
+
+const ZONE_LEN = 3200, ZONE_FADE = 550;
+let timeOfDay = -1;                  // -1 = auto cycle, otherwise index into THEMES
+function paletteAt(segIndex) {
+  if (timeOfDay >= 0) {
+    const th = THEMES[timeOfDay];
+    const out = {};
+    for (const key of PAL_KEYS) out[key] = th[key+"C"];
+    out.stars = th.stars;
+    return out;
+  }
+  const k = Math.floor(segIndex / ZONE_LEN);
+  const local = segIndex % ZONE_LEN;
+  const a = THEMES[k % THEMES.length], b = THEMES[(k + 1) % THEMES.length];
+  let t = 0;
+  if (local > ZONE_LEN - ZONE_FADE) t = (local - (ZONE_LEN - ZONE_FADE)) / ZONE_FADE;
+  const out = {};
+  for (const key of PAL_KEYS) out[key] = mixRGB(a[key+"C"], b[key+"C"], t);
+  out.stars = lerp(a.stars, b.stars, t);
+  return out;
+}
+
+/* ---------------- track (generated endlessly) ---------------- */
+let segments = [];
+function lastY() { return segments.length === 0 ? 0 : segments[segments.length - 1].p2.world.y; }
+function addSegment(curve, y) {
+  const n = segments.length;
+  segments.push({
+    index: n,
+    p1: { world:{x:0, y:lastY(),   z:n*SEG_LEN },     camera:{}, screen:{} },
+    p2: { world:{x:0, y:y,         z:(n+1)*SEG_LEN }, camera:{}, screen:{} },
+    curve, sprites: [], cars: [],
+    dark: Math.floor(n / RUMBLE) % 2 === 1,
+    clip: 0, fog: 1,
+  });
+}
+function addRoad(enter, hold, leave, curve, y) {
+  const startY = lastY(), endY = startY + y * SEG_LEN;
+  const total = enter + hold + leave;
+  for (let n = 0; n < enter; n++) addSegment(easeIn(0, curve, n / enter), easeInOut(startY, endY, n / total));
+  for (let n = 0; n < hold;  n++) addSegment(curve, easeInOut(startY, endY, (enter + n) / total));
+  for (let n = 0; n < leave; n++) addSegment(easeInOut(curve, 0, n / leave), easeInOut(startY, endY, (enter + hold + n) / total));
+}
+function scatterScenery(from, to) {
+  for (let i = from; i < to && i < segments.length; i++) {
+    if (rng() < 0.30) {
+      const side = rng() < 0.5 ? -1 : 1;
+      const r = rng();
+      const type = r < 0.45 ? "pine" : r < 0.8 ? "round" : "bush";
+      segments[i].sprites.push({
+        type, side,
+        frac: rng(),
+        offset: side * (1.25 + rng() * 2.6),
+        scale: (type === "bush" ? 0.28 : 0.9 + rng() * 0.9),
+        hue: rng(),
+      });
+    }
+    if (rng() < 0.02) { // lone far tree, deep
+      const side = rng() < 0.5 ? -1 : 1;
+      segments[i].sprites.push({ type:"round", side, frac: rng(), offset: side * (4 + rng() * 3), scale: 1.2 + rng(), hue: rng() });
+    }
+  }
+}
+const pick = arr => arr[Math.floor(rng() * arr.length)];
+function genChunk() {
+  const from = segments.length;
+  const r = rng();
+  if (r < 0.22)      addRoad(25, 25 + Math.floor(rng()*50), 25, 0, 0);                                  // straight
+  else if (r < 0.45) addRoad(50, 50, 50, pick([-2,-4,2,4]), 0);                                         // gentle curve
+  else if (r < 0.62) addRoad(40, 40, 40, pick([-6,6]), pick([-20,0,20]));                               // hard curve + hill
+  else if (r < 0.78) { const y = pick([20,40,-20,-40]);                                                  // rolling hills
+    addRoad(50, 50, 50, pick([-3,0,3]), y); addRoad(50, 30, 50, 0, -y); }
+  else if (r < 0.92) { const c = pick([-4,4]);                                                           // s-curves
+    addRoad(40, 40, 40, c, 0); addRoad(40, 40, 40, -c, 0); }
+  else               addRoad(30, 60, 30, 0, 60);                                                         // big hill crest
+  scatterScenery(from, segments.length);
+}
+function extendTrack(toIndex) { while (segments.length < toIndex) genChunk(); }
+extendTrack(3000);
+
+/* ---------------- traffic ---------------- */
+const CAR_COLORS = ["#d94f4f","#4f7fd9","#e0c04a","#58b06a","#c7c7cf","#8a5fc9","#e08a3c","#4fb8b0"];
+const cars = [];
+const CAR_COUNT = 14;                // light traffic (was 80 in v2, 30 in v3)
+function makeCar(startZ) {
+  return {
+    z: startZ,
+    offset: (rng() * 1.3 - 0.65),
+    speed: MAX_SPEED * (0.30 + rng() * 0.34),
+    color: CAR_COLORS[Math.floor(rng() * CAR_COLORS.length)],
+    segIdx: -1,
+    wobble: rng() * Math.PI * 2,
+    touchCd: 0,          // contact cooldown (collision sfx / pushes)
+    wasAhead: false,     // for overtaken whoosh detection
+  };
+}
+for (let i = 0; i < CAR_COUNT; i++) cars.push(makeCar(PLAYER_Z + 1500 + i * (DRAW_DIST * SEG_LEN / CAR_COUNT) * (0.7 + rng()*0.8)));
+function segIndexOf(z) { return Math.max(0, Math.floor(z / SEG_LEN)); }
+function removeFromBucket(c) {
+  if (c.segIdx >= 0 && segments[c.segIdx]) {
+    const l = segments[c.segIdx].cars, i = l.indexOf(c);
+    if (i >= 0) l.splice(i, 1);
+  }
+  c.segIdx = -1;
+}
+function recycleCar(c) {
+  removeFromBucket(c);
+  c.z = position + PLAYER_Z + DRAW_DIST * SEG_LEN * (0.55 + rng() * 0.45);
+  c.offset = rng() * 1.3 - 0.65;
+  c.speed = MAX_SPEED * (0.30 + rng() * 0.34);
+  c.wobble = rng() * Math.PI * 2;
+  c.touchCd = 0;
+  c.wasAhead = true;
+}
+
+/* ---------------- input ---------------- */
+const keys = {};
+const isDown = (...codes) => codes.some(c => keys[c]);
+addEventListener("keydown", e => {
+  if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," ","Space"].includes(e.key)) e.preventDefault();
+  const k = e.key.toLowerCase();
+  keys[k] = true;
+  if (k === "m") toggleMusic();
+  if (k === "h") { initAudio(); playHorn(330 + rng() * 60); }
+  if (k === "f") toggleFullscreen();
+  if (k === " " || k === "b") { handbrake = !handbrake; }
+  if (k === "escape" || k === "p") togglePause();
+  initAudio();
+});
+addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+let touchSteer = 0, touchGas = false;
+const pointers = new Map();
+canvas.addEventListener("pointerdown", e => { pointers.set(e.pointerId, e); initAudio(); updateTouch(); });
+canvas.addEventListener("pointermove", e => { if (pointers.has(e.pointerId)) { pointers.set(e.pointerId, e); updateTouch(); } });
+for (const ev of ["pointerup","pointercancel"]) canvas.addEventListener(ev, e => { pointers.delete(e.pointerId); updateTouch(); });
+function updateTouch() {
+  const r = canvas.getBoundingClientRect();
+  let s = 0, gas = false;
+  for (const p of pointers.values()) {
+    const x = (p.clientX - r.left) / r.width;
+    if (x < 0.38) s -= 1; else if (x > 0.62) s += 1; else gas = true;
+  }
+  touchSteer = s; touchGas = gas;
+}
+
+/* ---------------- audio ---------------- */
+let AC = null, master = null, engineOsc = null, engineOsc2 = null, engineGain = null, engineFilter = null;
+let windGain = null, gravelGain = null, noiseBuf = null, musicOn = false, chordIdx = 0, delayNode = null;
+let volumeLevel = 0.55;              // 0..1, controlled from the pause menu
+function applyVolume() { if (master) master.gain.value = volumeLevel; }
+function initAudio() {
+  if (AC) { if (AC.state === "suspended" && !paused) AC.resume(); return; }
+  try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  master = AC.createGain(); master.gain.value = volumeLevel; master.connect(AC.destination);
+  // engine
+  engineGain = AC.createGain(); engineGain.gain.value = 0;
+  engineFilter = AC.createBiquadFilter(); engineFilter.type = "lowpass"; engineFilter.frequency.value = 320;
+  engineOsc = AC.createOscillator(); engineOsc.type = "sawtooth"; engineOsc.frequency.value = 55;
+  engineOsc2 = AC.createOscillator(); engineOsc2.type = "square"; engineOsc2.frequency.value = 55.7;
+  const g2 = AC.createGain(); g2.gain.value = 0.4;
+  engineOsc.connect(engineFilter); engineOsc2.connect(g2); g2.connect(engineFilter);
+  engineFilter.connect(engineGain); engineGain.connect(master);
+  engineOsc.start(); engineOsc2.start();
+  // shared noise buffer
+  noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  // wind (noise through bandpass)
+  const wind = AC.createBufferSource(); wind.buffer = noiseBuf; wind.loop = true;
+  const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 700; bp.Q.value = 0.6;
+  windGain = AC.createGain(); windGain.gain.value = 0;
+  wind.connect(bp); bp.connect(windGain); windGain.connect(master);
+  wind.start();
+  // gravel rumble (offroad)
+  const grav = AC.createBufferSource(); grav.buffer = noiseBuf; grav.loop = true;
+  const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 260; lp.Q.value = 1.2;
+  gravelGain = AC.createGain(); gravelGain.gain.value = 0;
+  grav.connect(lp); lp.connect(gravelGain); gravelGain.connect(master);
+  grav.start();
+  // music delay bus
+  delayNode = AC.createGain(); delayNode.gain.value = 0.35;
+  const dl = AC.createDelay(1.5); dl.delayTime.value = 0.62;
+  const fb = AC.createGain(); fb.gain.value = 0.45;
+  delayNode.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(master); delayNode.connect(master);
+}
+function toggleMusic() {
+  initAudio(); if (!AC) return;
+  musicOn = !musicOn;
+  musicChk.checked = musicOn;
+  if (musicOn) scheduleChord();
+}
+const CHORDS = [
+  [110.00, 164.81, 196.00, 261.63], // Am
+  [ 87.31, 130.81, 174.61, 220.00], // F
+  [130.81, 196.00, 246.94, 329.63], // C
+  [ 98.00, 146.83, 196.00, 246.94], // G
+];
+function scheduleChord() {
+  if (!musicOn || !AC) return;
+  if (paused) { setTimeout(scheduleChord, 7000); return; } // don't stack chords while time is frozen
+  const freqs = CHORDS[chordIdx % CHORDS.length]; chordIdx++;
+  const t = AC.currentTime;
+  for (const f of freqs) {
+    const o = AC.createOscillator(); o.type = "triangle"; o.frequency.value = f;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.045, t + 2.2);
+    g.gain.setValueAtTime(0.045, t + 5.5);
+    g.gain.linearRampToValueAtTime(0, t + 8.5);
+    const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 900;
+    o.connect(lp); lp.connect(g); g.connect(delayNode); g.connect(master);
+    o.start(t); o.stop(t + 9);
+  }
+  setTimeout(scheduleChord, 7000);
+}
+/* soft thud, louder with impact (0..1) */
+function thudSound(impact) {
+  if (!AC) return;
+  const t = AC.currentTime;
+  const o = AC.createOscillator(); o.type = "sine";
+  o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.22);
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0.12 + 0.4 * impact, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.3);
+  // metallic scrape layer
+  const n = AC.createBufferSource(); n.buffer = noiseBuf;
+  const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 1600; bp.Q.value = 2.5;
+  const ng = AC.createGain();
+  ng.gain.setValueAtTime(0.05 + 0.25 * impact, t);
+  ng.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+  n.connect(bp); bp.connect(ng); ng.connect(master);
+  n.start(t, Math.random()); n.stop(t + 0.4);
+}
+/* overtaken-car whoosh, panned to the side the car passes on */
+function whooshSound(pan) {
+  if (!AC) return;
+  const t = AC.currentTime;
+  const n = AC.createBufferSource(); n.buffer = noiseBuf; n.playbackRate.value = 0.9 + Math.random() * 0.3;
+  const lp = AC.createBiquadFilter(); lp.type = "lowpass";
+  lp.frequency.setValueAtTime(300, t);
+  lp.frequency.exponentialRampToValueAtTime(2600, t + 0.18);
+  lp.frequency.exponentialRampToValueAtTime(350, t + 0.5);
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.16, t + 0.1);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+  n.connect(lp); lp.connect(g);
+  let out = g;
+  if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); g.connect(p); out = p; }
+  out.connect(master);
+  n.start(t, Math.random()); n.stop(t + 0.6);
+}
+/* two-tone car horn */
+function playHorn(base) {
+  if (!AC) return;
+  const t = AC.currentTime;
+  const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1400;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.09, t + 0.03);
+  g.gain.setValueAtTime(0.09, t + 0.3);
+  g.gain.linearRampToValueAtTime(0, t + 0.42);
+  lp.connect(g); g.connect(master);
+  for (const f of [base, base * 1.26]) {
+    const o = AC.createOscillator(); o.type = "square"; o.frequency.value = f;
+    o.connect(lp); o.start(t); o.stop(t + 0.45);
+  }
+}
+function updateAudio(speedRatio, throttle, offroad) {
+  if (!AC) return;
+  const t = AC.currentTime;
+  const f = 48 + speedRatio * 170 + throttle * 18;
+  engineOsc.frequency.setTargetAtTime(f, t, 0.08);
+  engineOsc2.frequency.setTargetAtTime(f * 1.007 + 1, t, 0.08);
+  engineGain.gain.setTargetAtTime(0.035 + speedRatio * 0.075 + throttle * 0.02, t, 0.1);
+  engineFilter.frequency.setTargetAtTime(260 + speedRatio * 900, t, 0.1);
+  windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.05, t, 0.15);
+  gravelGain.gain.setTargetAtTime(offroad ? 0.05 + speedRatio * 0.1 : 0, t, 0.08);
+}
+
+/* ---------------- background scenery caches ---------------- */
+const stars = [];
+for (let i = 0; i < 130; i++) stars.push({ x: rng(), y: rng() * 0.55, s: 0.5 + rng() * 1.4, tw: rng() * 6.28 });
+function makeRidge(n, rough) {
+  const a = []; let h = 0.5;
+  for (let i = 0; i <= n; i++) { h += (rng() - 0.5) * rough; h = clamp(h, 0.08, 1); a.push(h); }
+  a[n] = a[0];
+  return a;
+}
+const ridgeFar = makeRidge(64, 0.22), ridgeNear = makeRidge(48, 0.3);
+function drawRidge(ridge, color, parallax, baseY, amp) {
+  const n = ridge.length - 1;
+  const span = W * 1.6;
+  const off = ((bgOffset * parallax) % span + span) % span;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-10, H);
+  for (let px = -10; px <= W + 10; px += 8) {
+    const t = ((px + off) / span) * n;
+    const i = Math.floor(t) % n, f = t - Math.floor(t);
+    const hgt = lerp(ridge[i], ridge[(i + 1) % (n + 1)], f);
+    ctx.lineTo(px, baseY - hgt * amp);
+  }
+  ctx.lineTo(W + 10, H);
+  ctx.closePath(); ctx.fill();
+}
+
+/* ---------------- game state ---------------- */
+let position = 0, playerX = 0, speed = 0;
+let bgOffset = 0, shake = 0, bumpPhase = 0, hitFlash = 0;
+let distUnits = 0;
+let hintAlpha = 1;
+let paused = false;
+let unitsImperial = false;           // false = km/h + km, true = mph + miles
+let handbrake = false;               // SPACE/B toggle — hold still without touching a key
+let treeCd = 0;                      // cooldown so one scrape isn't ten thuds
+const startClock = performance.now();
+
+function project(p, camX, camY, camZ) {
+  p.camera.x = (p.world.x || 0) - camX;
+  p.camera.y = (p.world.y || 0) - camY;
+  p.camera.z = (p.world.z || 0) - camZ;
+  p.screen.scale = CAMERA_DEPTH / p.camera.z;
+  p.screen.x = Math.round(W / 2 + p.screen.scale * p.camera.x * W / 2);
+  p.screen.y = Math.round(H / 2 - p.screen.scale * p.camera.y * H / 2);
+  p.screen.w = Math.round(p.screen.scale * ROAD_W * W / 2);
+}
+
+/* ---------------- update ---------------- */
+function update(dt) {
+  const baseIdx = segIndexOf(position);
+  extendTrack(baseIdx + DRAW_DIST + 60);
+  const frontZ = position + PLAYER_Z;
+  const playerSeg = segments[segIndexOf(frontZ)];
+  const speedPct = speed / MAX_SPEED;
+  const steer = (isDown("arrowleft","a") ? -1 : 0) + (isDown("arrowright","d") ? 1 : 0) + touchSteer;
+
+  const dx = dt * 1.9 * Math.max(0.25, speedPct);
+  playerX += dx * steer;
+  playerX -= dx * speedPct * playerSeg.curve * CENTRIFUGAL;
+  playerX = clamp(playerX, -2.4, 2.4);
+
+  const offroad = Math.abs(playerX) > 1 && speed > OFFROAD_LIMIT;
+  const gas = isDown("arrowup","w") || touchGas || (!isDown("arrowdown","s") && speed < CRUISE);
+
+  if (handbrake) speed = Math.max(0, speed - MAX_SPEED * 1.2 * dt); // yank it to a standstill and hold
+  else if (isDown("arrowdown","s")) speed += BRAKING * dt * 0.5;
+  else if (offroad) speed += OFFROAD_DECEL * dt * 0.6;
+  else if (gas) speed = Math.min(speed + ACCEL * dt, MAX_SPEED);
+  else speed += DECEL * dt;
+  speed = clamp(speed, 0, MAX_SPEED);
+
+  if (Math.abs(playerX) > 1 && speed > 0) {
+    shake = Math.min(shake + dt * 6, 1);
+    bumpPhase += dt * speed * 0.02;
+  } else shake = Math.max(shake - dt * 3, 0);
+
+  position += speed * dt;
+  distUnits += speed * dt;
+  bgOffset += playerSeg.curve * speedPct * dt * 130;
+  hitFlash = Math.max(hitFlash - dt * 2.5, 0);
+  treeCd = Math.max(treeCd - dt, 0);
+  hintAlpha = Math.max(hintAlpha - dt * 0.07, 0);
+
+  // traffic
+  for (const c of cars) {
+    c.z += c.speed * dt;
+    c.offset += Math.sin(c.z * 0.0004 + c.wobble) * dt * 0.06;
+    c.offset = clamp(c.offset, -0.75, 0.75);
+    c.touchCd = Math.max(c.touchCd - dt, 0);
+    const rel = c.z - frontZ;
+    // just got overtaken? whoosh past the ear
+    if (c.wasAhead && rel < -SEG_LEN && Math.abs(playerX - c.offset) < 1.0 && speedPct > 0.25) {
+      whooshSound((c.offset - playerX) * 1.2);
+      if (Math.abs(playerX - c.offset) < 0.5 && rng() < 0.3) playHorn(320 + rng() * 120);
+    }
+    c.wasAhead = rel > SEG_LEN;
+    if (c.z < position - SEG_LEN * 20) { recycleCar(c); continue; }
+    const ni = segIndexOf(c.z);
+    if (ni !== c.segIdx) {
+      removeFromBucket(c);
+      extendTrack(ni + 5);
+      segments[ni].cars.push(c);
+      c.segIdx = ni;
+    }
+  }
+
+  // collisions with traffic — soft, physical, no teleporting
+  const pSeg = segments[segIndexOf(frontZ)];
+  if (pSeg) {
+    for (const c of pSeg.cars) {
+      const dz = c.z - frontZ;
+      const dxo = playerX - c.offset;
+      if (dz > -SEG_LEN * 0.6 && dz < SEG_LEN * 1.4 && Math.abs(dxo) < 0.38) {
+        if (c.touchCd <= 0) {
+          const impact = clamp((speed - c.speed) / MAX_SPEED * 2.4 + 0.15, 0.15, 1);
+          thudSound(impact);
+          shake = Math.max(shake, impact * 0.65);
+          hitFlash = Math.min(hitFlash + impact * 0.35, 0.5);
+          c.touchCd = 0.9;
+          bumpPhase += 2; // little vertical jolt
+        }
+        const push = dxo >= 0 ? 1 : -1;
+        speed += (Math.min(speed, c.speed) * 0.95 - speed) * Math.min(1, dt * 5); // ease toward bumper speed
+        playerX += push * dt * 1.7;                       // nudge us aside
+        c.offset -= push * dt * 0.9;                     // and shove the car along
+      }
+    }
+  }
+  // roadside scenery — trees are solid, bushes only rustle past
+  {
+    const tIdx = segIndexOf(frontZ);
+    const reach = Math.max(SEG_LEN * 0.5, speed * dt + SEG_LEN * 0.4); // no tunneling at speed
+    for (let i = Math.max(0, tIdx - 1); i <= tIdx + 1 && i < segments.length; i++) {
+      for (const sp of segments[i].sprites) {
+        const dz = (i + sp.frac) * SEG_LEN - frontZ;
+        if (dz < -reach || dz > reach) continue;
+        const soft = sp.type === "bush";
+        const wHit = soft ? 0.3 : 0.16 + sp.scale * 0.16;  // canopy half-width, road units
+        const dxo = playerX - sp.offset;
+        if (Math.abs(dxo) >= wHit) continue;
+        if (!soft && treeCd > 0) continue;                 // one proper thump per scrape
+        if (soft) {
+          speed *= 1 - dt * 1.5;                           // push through, lose a little pace
+          shake = Math.min(shake + dt * 2, 0.4);
+        } else {
+          const impact = clamp(speed / MAX_SPEED, 0.05, 1);
+          treeCd = 0.6;
+          thudSound(clamp(impact * 1.1 + 0.2, 0.2, 1));
+          shake = Math.max(shake, 0.5 + impact * 0.5);
+          hitFlash = Math.min(hitFlash + 0.25 + impact * 0.25, 0.6);
+          bumpPhase += 3;                                 // vertical jolt
+          speed = Math.min(speed, MAX_SPEED * 0.06);      // stop dead against the trunk
+          playerX += (dxo >= 0 ? 1 : -1) * dt * 2.2;      // bounce back off it
+        }
+      }
+    }
+  }
+  updateAudio(speed / MAX_SPEED, gas ? 1 : 0, offroad);
+}
+
+/* ---------------- render helpers ---------------- */
+function poly(x1, y1, x2, y2, x3, y3, x4, y4, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4);
+  ctx.closePath(); ctx.fill();
+}
+function roundRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath(); ctx.fill();
+}
+function drawTreeSprite(pal, x, yBottom, wHalf, sp, fog) {
+  const h = sp.scale * wHalf * 1.35;
+  const g = 0.75 + sp.hue * 0.5;
+  ctx.save();
+  ctx.globalAlpha = clamp(fog, 0, 1);
+  if (sp.type === "pine") {
+    const trunkW = Math.max(1, h * 0.05);
+    ctx.fillStyle = css(shade(pal.tree, 0.7));
+    ctx.fillRect(x - trunkW / 2, yBottom - h * 0.25, trunkW, h * 0.25);
+    for (let i = 0; i < 3; i++) {
+      const lw = h * (0.42 - i * 0.1), ly = yBottom - h * (0.2 + i * 0.28), lh = h * 0.42;
+      ctx.fillStyle = css(shade(pal.tree, g * (1 - i * 0.08)));
+      ctx.beginPath();
+      ctx.moveTo(x - lw, ly); ctx.lineTo(x + lw, ly); ctx.lineTo(x, ly - lh);
+      ctx.closePath(); ctx.fill();
+    }
+  } else if (sp.type === "round") {
+    const trunkW = Math.max(1, h * 0.07);
+    ctx.fillStyle = css(shade(pal.tree, 0.55));
+    ctx.fillRect(x - trunkW / 2, yBottom - h * 0.5, trunkW, h * 0.5);
+    ctx.fillStyle = css(shade(pal.tree, g));
+    ctx.beginPath();
+    ctx.arc(x, yBottom - h * 0.62, h * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+  } else { // bush
+    ctx.fillStyle = css(shade(pal.tree, g * 1.1));
+    ctx.beginPath();
+    ctx.ellipse(x, yBottom - h * 0.25, h * 0.55, h * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+function drawCarSprite(pal, x, yBottom, wHalf, car, fog) {
+  const cw = wHalf * 0.34;           // car width px
+  const ch = cw * 0.72;              // car height px
+  ctx.save();
+  ctx.globalAlpha = clamp(fog, 0, 1);
+  // shadow
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.beginPath(); ctx.ellipse(x, yBottom, cw * 0.62, ch * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+  // body
+  const body = hexRGB(car.color);
+  ctx.fillStyle = css(shade(body, 0.85));
+  roundRect(x - cw / 2, yBottom - ch * 0.62, cw, ch * 0.55, cw * 0.09);
+  // roof
+  ctx.fillStyle = css(shade(body, 1.05));
+  roundRect(x - cw * 0.36, yBottom - ch, cw * 0.72, ch * 0.45, cw * 0.08);
+  // window
+  ctx.fillStyle = "rgba(20,26,40,0.9)";
+  roundRect(x - cw * 0.30, yBottom - ch * 0.95, cw * 0.60, ch * 0.22, cw * 0.05);
+  // tail lights
+  ctx.fillStyle = "#ff5040";
+  ctx.fillRect(x - cw * 0.44, yBottom - ch * 0.42, cw * 0.14, ch * 0.12);
+  ctx.fillRect(x + cw * 0.30, yBottom - ch * 0.42, cw * 0.14, ch * 0.12);
+  ctx.restore();
+}
+function drawPlayerCar(cx, cy, scale, steerLean, bounce) {
+  const cw = 150 * scale, ch = cw * 0.62;
+  ctx.save();
+  ctx.translate(cx, cy + bounce);
+  ctx.rotate(steerLean * 0.05);
+  // shadow
+  ctx.fillStyle = "rgba(0,0,0,0.4)";
+  ctx.beginPath(); ctx.ellipse(0, 4, cw * 0.55, ch * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+  // wheels
+  ctx.fillStyle = "#111";
+  ctx.fillRect(-cw * 0.52, -ch * 0.34, cw * 0.14, ch * 0.4);
+  ctx.fillRect(cw * 0.38, -ch * 0.34, cw * 0.14, ch * 0.4);
+  // body
+  ctx.fillStyle = "#d2453f";
+  roundRect(-cw / 2, -ch * 0.75, cw, ch * 0.68, cw * 0.07);
+  // cabin
+  ctx.fillStyle = "#a82f2c";
+  roundRect(-cw * 0.34, -ch * 1.12, cw * 0.68, ch * 0.45, cw * 0.08);
+  // rear window
+  ctx.fillStyle = "rgba(24,30,46,0.95)";
+  roundRect(-cw * 0.27, -ch * 1.05, cw * 0.54, ch * 0.26, cw * 0.05);
+  // lights
+  ctx.fillStyle = hitFlash > 0 ? "#fff" : "#ff6a50";
+  ctx.fillRect(-cw * 0.44, -ch * 0.5, cw * 0.16, ch * 0.14);
+  ctx.fillRect(cw * 0.28, -ch * 0.5, cw * 0.16, ch * 0.14);
+  ctx.restore();
+}
+
+/* ---------------- render ---------------- */
+function render(now) {
+  const baseIdx = segIndexOf(position);
+  const basePercent = (position % SEG_LEN) / SEG_LEN;
+  const playerSeg = segments[segIndexOf(position + PLAYER_Z)];
+  const playerPercent = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
+  const playerY = lerp(playerSeg.p1.world.y, playerSeg.p2.world.y, playerPercent);
+  const pal = paletteAt(baseIdx);
+  const speedPct = speed / MAX_SPEED;
+  const HK = H / 540; // ui/prop scale for taller windows
+
+  ctx.save();
+  if (shake > 0.01) ctx.translate((Math.random()-0.5)*8*shake, (Math.random()-0.5)*6*shake);
+
+  /* sky */
+  const grad = ctx.createLinearGradient(0, 0, 0, H * 0.72);
+  grad.addColorStop(0, css(pal.sky0));
+  grad.addColorStop(1, css(pal.sky1));
+  ctx.fillStyle = grad;
+  ctx.fillRect(-20, -20, W + 40, H + 40);
+
+  /* stars */
+  if (pal.stars > 0.02) {
+    ctx.fillStyle = "#fff";
+    for (const s of stars) {
+      const tw = 0.5 + 0.5 * Math.sin(now * 0.001 + s.tw);
+      ctx.globalAlpha = pal.stars * tw * 0.9;
+      ctx.fillRect(s.x * W, s.y * H, s.s, s.s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* sun / moon */
+  const sunX = W * 0.5 - bgOffset * 0.06 - playerX * 30;
+  const sunY = H * 0.34;
+  const sg = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 120 * HK);
+  sg.addColorStop(0, css(pal.sun, 0.95));
+  sg.addColorStop(0.25, css(pal.sun, 0.5));
+  sg.addColorStop(1, css(pal.sun, 0));
+  ctx.fillStyle = sg;
+  ctx.fillRect(sunX - 130 * HK, sunY - 130 * HK, 260 * HK, 260 * HK);
+  ctx.fillStyle = css(pal.sun, 0.9);
+  ctx.beginPath(); ctx.arc(sunX, sunY, 26 * HK, 0, Math.PI * 2); ctx.fill();
+
+  /* mountains */
+  drawRidge(ridgeFar, css(shade(pal.fog, 0.72), 0.9), 0.25, H * 0.56, 130 * HK);
+  drawRidge(ridgeNear, css(shade(pal.tree, 1.4), 0.95), 0.55, H * 0.60, 90 * HK);
+
+  /* ground base */
+  ctx.fillStyle = css(pal.grass0);
+  ctx.fillRect(-20, H * 0.58, W + 40, H);
+
+  /* road; every projected segment is kept for the sprite pass */
+  let maxy = H, x = 0, dx = -(segments[baseIdx].curve * basePercent);
+  const camX = playerX * ROAD_W, camY = playerY + CAMERA_H;
+  const projSegs = [];
+  for (let n = 0; n < DRAW_DIST; n++) {
+    const seg = segments[baseIdx + n];
+    seg.fog = 1 / Math.pow(Math.E, (n / DRAW_DIST) * (n / DRAW_DIST) * FOG_DENSITY);
+    seg.clip = maxy;
+    project(seg.p1, camX - x,      camY, position);
+    project(seg.p2, camX - x - dx, camY, position);
+    x += dx; dx += seg.curve;
+    projSegs.push(seg);
+    if (seg.p1.camera.z <= CAMERA_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxy) continue;
+
+    const p1 = seg.p1.screen, p2 = seg.p2.screen;
+    // grass
+    ctx.fillStyle = css(seg.dark ? pal.grass1 : pal.grass0);
+    ctx.fillRect(0, p2.y, W, p1.y - p2.y + 1);
+    // rumble strips
+    const r1 = p1.w / 6.2, r2 = p2.w / 6.2;
+    poly(p1.x - p1.w - r1, p1.y, p1.x - p1.w, p1.y, p2.x - p2.w, p2.y, p2.x - p2.w - r2, p2.y, css(seg.dark ? pal.rumble1 : pal.rumble0));
+    poly(p1.x + p1.w + r1, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x + p2.w + r2, p2.y, css(seg.dark ? pal.rumble1 : pal.rumble0));
+    // road
+    poly(p1.x - p1.w, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x - p2.w, p2.y, css(seg.dark ? pal.road1 : pal.road0));
+    // lane markers
+    if (seg.dark) {
+      const l1 = p1.w / 26, l2 = p2.w / 26;
+      for (const laneOff of [-1/3, 1/3]) {
+        poly(p1.x + p1.w * laneOff - l1, p1.y, p1.x + p1.w * laneOff + l1, p1.y,
+             p2.x + p2.w * laneOff + l2, p2.y, p2.x + p2.w * laneOff - l2, p2.y, css(pal.lane, 0.85));
+      }
+    }
+    // fog
+    if (seg.fog < 0.98) {
+      ctx.fillStyle = css(pal.fog, 1 - seg.fog);
+      ctx.fillRect(0, p2.y, W, p1.y - p2.y + 1);
+    }
+    maxy = p2.y;
+  }
+
+  /* sprites & cars, far to near — over ALL projected segments so
+     roadside trees don't flicker when a distant band is culled */
+  for (let i = projSegs.length - 1; i >= 0; i--) {
+    const seg = projSegs[i];
+    const p1 = seg.p1.screen, p2 = seg.p2.screen;
+    if (seg.p1.camera.z <= CAMERA_DEPTH * 2) continue;
+    const clipY = seg.clip;
+    for (const c of seg.cars) {
+      const pct = (((c.z % SEG_LEN) + SEG_LEN) % SEG_LEN) / SEG_LEN;
+      const sx = lerp(p1.x, p2.x, pct);
+      const sy = lerp(p1.y, p2.y, pct);
+      const sw = lerp(p1.w, p2.w, pct);
+      if (sy > clipY + 4 || sw <= 0) continue;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(-20, -20, W + 40, clipY + 20); ctx.clip();
+      drawCarSprite(pal, sx + sw * c.offset, sy, sw, c, seg.fog);
+      ctx.restore();
+    }
+    for (const sp of seg.sprites) {
+      const sx = lerp(p1.x, p2.x, sp.frac) + lerp(p1.w, p2.w, sp.frac) * sp.offset;
+      const sy = lerp(p1.y, p2.y, sp.frac);
+      const sw = lerp(p1.w, p2.w, sp.frac);
+      if (sy > clipY + 4 || sw <= 0) continue;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(-20, -20, W + 40, clipY + 20); ctx.clip();
+      drawTreeSprite(pal, sx, sy, sw, sp, seg.fog);
+      ctx.restore();
+    }
+  }
+
+  /* player */
+  const steerLean = ((isDown("arrowleft","a")||touchSteer<0) ? -1 : 0) + ((isDown("arrowright","d")||touchSteer>0) ? 1 : 0);
+  const bounce = Math.sin(bumpPhase * 8) * shake * 4 + Math.sin(now * 0.004) * 1.2 * speedPct;
+  drawPlayerCar(W / 2, H - 46 * HK, clamp(HK, 0.85, 2), steerLean, bounce);
+
+  ctx.restore();
+
+  /* hit flash */
+  if (hitFlash > 0.01) {
+    ctx.fillStyle = `rgba(255,120,80,${hitFlash * 0.18})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  /* vignette */
+  const vg = ctx.createRadialGradient(W/2, H/2, H*0.45, W/2, H/2, H*0.95);
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(1, "rgba(0,0,0,0.42)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+
+  /* pause dim layer (the menu itself is a DOM overlay) */
+  if (paused) {
+    ctx.fillStyle = "rgba(5,3,10,0.35)";
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  /* HUD */
+  const uiK = clamp(HK, 0.9, 1.5);
+  const kmh = speed / 100;
+  const shown = unitsImperial ? Math.round(kmh * 0.621371) : Math.round(kmh);
+  const unitLabel = unitsImperial ? "mph" : "km/h";
+  const dist = unitsImperial
+    ? (distUnits / 100000 * 0.621371).toFixed(1) + " mi driven"
+    : (distUnits / 100000).toFixed(1) + " km driven";
+  ctx.textAlign = "left";
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.font = `600 ${Math.round(15*uiK)}px system-ui, sans-serif`;
+  ctx.fillText(dist, 22, 32);
+  const mins = Math.floor((now - startClock) / 60000);
+  ctx.fillText(`${mins} min of driving`, 22, 54);
+  ctx.textAlign = "right";
+  ctx.font = `500 ${Math.round(13*uiK)}px system-ui, sans-serif`;
+  const unitW = ctx.measureText(unitLabel).width;
+  ctx.font = `700 ${Math.round(34*uiK)}px system-ui, sans-serif`;
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillText(shown, W - 22 - unitW - 8, H - 30);
+  ctx.font = `500 ${Math.round(13*uiK)}px system-ui, sans-serif`;
+  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  ctx.fillText(unitLabel, W - 22, H - 30);
+  if (handbrake) {
+    ctx.fillStyle = "rgba(255,138,76,0.9)";
+    ctx.font = `600 ${Math.round(13*uiK)}px system-ui, sans-serif`;
+    ctx.fillText("● handbrake", W - 22, H - 74);
+  }
+  if (hintAlpha > 0.01) {
+    ctx.textAlign = "center";
+    ctx.font = `400 ${Math.round(14*uiK)}px system-ui, sans-serif`;
+    ctx.fillStyle = `rgba(255,255,255,${hintAlpha * 0.8})`;
+    ctx.fillText("← → steer   ·   ↑ gas   ·   ↓ brake   ·   SPACE handbrake   ·   M music   ·   H horn   ·   F fullscreen   ·   Esc pause", W / 2, H - 18);
+  }
+  if (!AC) {
+    ctx.textAlign = "center";
+    ctx.font = `400 ${Math.round(13*uiK)}px system-ui, sans-serif`;
+    ctx.fillStyle = "rgba(255,255,255,0.4)";
+    ctx.fillText("press any key for sound", W / 2, 26);
+  }
+}
+
+/* ---------------- pause & settings ---------------- */
+const pauseMenu = document.getElementById("pauseMenu");
+const pauseBtn = document.getElementById("pauseBtn");
+const timeSel = document.getElementById("timeSel");
+const musicChk = document.getElementById("musicChk");
+const volRange = document.getElementById("volRange");
+const unitBtn = document.getElementById("unitBtn");
+const resumeBtn = document.getElementById("resumeBtn");
+
+function togglePause() {
+  paused = !paused;
+  pauseMenu.classList.toggle("open", paused);
+  pauseBtn.textContent = paused ? "▶" : "⏸";
+  touchSteer = 0; touchGas = false;   // drop held touches so the car doesn't drift on resume
+  pointers.clear();
+  if (paused) {
+    musicChk.checked = musicOn;
+    if (AC) AC.suspend().catch(() => {});   // freeze + silence everything
+  } else if (AC) {
+    AC.resume().catch(() => {});
+  }
+}
+pauseBtn.addEventListener("click", () => { initAudio(); togglePause(); });
+resumeBtn.addEventListener("click", togglePause);
+timeSel.addEventListener("change", () => { timeOfDay = parseInt(timeSel.value, 10); });
+musicChk.addEventListener("change", () => {
+  if (musicChk.checked !== musicOn) toggleMusic();
+});
+volRange.addEventListener("input", () => {
+  volumeLevel = volRange.value / 100;
+  applyVolume();
+});
+unitBtn.addEventListener("click", () => {
+  unitsImperial = !unitsImperial;
+  unitBtn.textContent = unitsImperial ? "mph" : "km/h";
+});
+// close the menu when clicking the dimmed area around the panel
+pauseMenu.addEventListener("click", e => { if (e.target === pauseMenu) togglePause(); });
+
+/* ---------------- main loop ---------------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  if (!paused) update(dt);
+  render(now);
+  requestAnimationFrame(frame);
+}
+attachCars: {
+  for (const c of cars) {
+    const idx = segIndexOf(c.z);
+    extendTrack(idx + 5);
+    segments[idx].cars.push(c);
+    c.segIdx = idx;
+    c.wasAhead = true;
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
