@@ -1813,35 +1813,37 @@ function render(now) {
   /* Player scale: fixed, tracks screen WIDTH (traffic sizes with W too) and sits
      ~40% above normal traffic so it never reads as small. Constant — no popping. */
   const pk = clamp(1.4 * W / 960, 1.2, 3.4);
-  /* headlights: two warm beams reaching forward toward the horizon, strongest at night.
-     Additive blend, drawn BEFORE the car so the body hides where they start. */
+  /* headlights: soft round glow-cloud hovering in front of the car (over the road ahead),
+     strongest at night. Overlapping radial puffs + additive blend = blurred cloud look. */
   {
     const hw = 150 * pk, hh = 92 * pk;
     const carCX = W / 2, carBY = H - 40 * HK + bounce;
-    const hy = H * 0.44;                       // approximate horizon
-    const a = 0.10 + 0.55 * night;             // faint by day, strong at night
-    /* wider cones, layered 3x (broad faint + mid + core) with a mid-stop fade
-       so the edges melt into the scene instead of reading as hard triangles */
-    const layers = [[2.1, 0.20], [1.4, 0.28], [0.8, 0.38]];
+    const a = 0.16 + 0.72 * night;             // faint by day, strong at night
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    for (const s of [-1, 1]) {
-      const bx = carCX + s * hw * 0.36, by = carBY - hh * 0.06;   // emit from the bumper, near the road
-      const tx = carCX + s * hw * 0.30, ty = hy;
-      for (const [wf, aw] of layers) {
-        const g = ctx.createLinearGradient(bx, by, tx, ty);
-        g.addColorStop(0, `rgba(255,238,185,${(aw * a * 0.55).toFixed(3)})`);
-        g.addColorStop(0.55, `rgba(255,238,185,${(aw * a * 0.22).toFixed(3)})`);
-        g.addColorStop(1, "rgba(255,238,185,0)");
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(bx - hw * 0.09 * wf, by);
-        ctx.lineTo(bx + hw * 0.09 * wf, by);
-        ctx.lineTo(tx + hw * 0.17 * wf, ty);
-        ctx.lineTo(tx - hw * 0.17 * wf, ty);
-        ctx.closePath();
-        ctx.fill();
-      }
+    /* [dx*hw, dy*hh, rx*hw, ry*hh, alpha weight] — puffs overlap into one cloud */
+    const puffs = [
+      [ 0.00, -1.00, 1.10, 0.52, 0.42],
+      [-0.42, -0.88, 0.62, 0.34, 0.50],
+      [ 0.42, -0.88, 0.62, 0.34, 0.50],
+      [-0.22, -1.28, 0.52, 0.30, 0.30],
+      [ 0.22, -1.28, 0.52, 0.30, 0.30],
+      [ 0.00, -0.70, 0.75, 0.30, 0.22],
+    ];
+    for (const [dx, dy, rx, ry, aw] of puffs) {
+      const px = carCX + dx * hw, py = carBY + dy * hh;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.scale(rx * hw, ry * hw);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0,    `rgba(255,240,190,${(aw * a * 0.45).toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(255,240,190,${(aw * a * 0.20).toFixed(3)})`);
+      g.addColorStop(1,    "rgba(255,240,190,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
   }
