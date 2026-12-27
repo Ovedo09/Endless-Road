@@ -813,7 +813,7 @@ function updateTouch() {
 /* ---------------- audio ---------------- */
 let AC = null, master = null, engineOsc = null, engineOsc2 = null, engineGain = null, engineFilter = null;
 let windGain = null, gravelGain = null, screechGain = null, noiseBuf = null, musicOn = false, chordIdx = 0, delayNode = null;
-let stationIdx = 0, stationStep = 0, stationToken = 0, radioFlashUntil = 0;
+let stationIdx = 0, stationStep = 0, stationToken = 0, radioFlashUntil = 0, radioNextTime = 0;
 let volumeLevel = 0.55;              // 0..1, controlled from the pause menu
 function applyVolume() { if (master) master.gain.value = volumeLevel; }
 function initAudio() {
@@ -891,16 +891,24 @@ function pumpStation() {           // (re)start playback of the current station
   stationToken++;
   staticBurst();
   if (!musicOn || !AC) return;
-  const tok = stationToken;
-  stationLoop(tok);
+  radioNextTime = AC.currentTime + 0.12;   // first bar lands just ahead of the clock
+  radioSchedule(stationToken);
 }
-function stationLoop(tok) {        // token-guarded chain: retuning/power-off kills the old one
+function radioSchedule(tok) {      // absolute-time lookahead scheduler on the audio clock
   if (!musicOn || !AC || stationToken !== tok) return;
-  if (paused) { setTimeout(function () { stationLoop(tok); }, 2000); return; }
-  const t = AC.currentTime + 0.06;
-  let len = 2;
-  try { len = STATIONS[stationIdx].fn(t) || 2; } catch (e) { /* a bad bar must not kill the radio */ }
-  setTimeout(function () { stationLoop(tok); }, Math.max(300, (len - 0.2) * 1000));
+  if (paused) {                     // pin the bar line; unpausing must not burst stale notes
+    radioNextTime = Math.max(radioNextTime, AC.currentTime + 0.2);
+    setTimeout(function () { radioSchedule(tok); }, 250);
+    return;
+  }
+  const horizon = AC.currentTime + 0.5;   // schedule half a second ahead: even a stuttering
+  let guard = 0;                          // frame can't drag a beat late
+  while (radioNextTime < horizon && guard++ < 8) {
+    let len = 2;
+    try { len = STATIONS[stationIdx].fn(radioNextTime) || 2; } catch (e) { /* a bad bar must not kill the radio */ }
+    radioNextTime += Math.max(0.25, len); // chain exactly: the next bar starts where this one ends
+  }
+  setTimeout(function () { radioSchedule(tok); }, 120);
 }
 function tuneStation(dir) {
   stationIdx = (stationIdx + dir + STATIONS.length) % STATIONS.length;
@@ -1037,7 +1045,7 @@ function rapBar(t) {
   bassPluck(t, r, 1.0, 0.1); bassPluck(t + 4 * e, r, 0.5, 0.08);
   const m = penta[stationStep % 5];
   rTone(t + 3 * e, m, 0.18, "triangle", 0.05);
-  rTone(t + 3 * e + 0.22, m * 1.19, 0.16, "triangle", 0.04);
+  rTone(t + 3.5 * e + swing, m * 1.19, 0.16, "triangle", 0.04);
   return e * 8;
 }
 
