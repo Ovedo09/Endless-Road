@@ -1171,7 +1171,7 @@ function updateAudio(speedRatio, throttle, offroad) {
   const f = 48 + speedRatio * 170 + throttle * 18;
   engineOsc.frequency.setTargetAtTime(f, t, 0.08);
   engineOsc2.frequency.setTargetAtTime(f * 1.007 + 1, t, 0.08);
-  engineGain.gain.setTargetAtTime(0.035 + speedRatio * 0.075 + throttle * 0.02, t, 0.1);
+  engineGain.gain.setTargetAtTime(0.017 + speedRatio * 0.038 + throttle * 0.01, t, 0.1);
   engineFilter.frequency.setTargetAtTime(260 + speedRatio * 900, t, 0.1);
   windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.05, t, 0.15);
   gravelGain.gain.setTargetAtTime(offroad ? 0.05 + speedRatio * 0.1 : 0, t, 0.08);
