@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Endless Road</title>
+<title>Endless Road — v5</title>
 <style>
   html, body { margin:0; height:100%; background:#05030a; overflow:hidden; }
   canvas { display:block; width:100vw; height:100vh; }
@@ -25,7 +25,8 @@
   }
   #pauseMenu.open { display:flex; }
   .panel {
-    width:min(340px, 88vw); padding:22px 24px; border-radius:16px;
+    width:min(360px, 92vw); max-height:92vh; overflow-y:auto;
+    padding:22px 24px; border-radius:16px;
     background:rgba(18,16,30,0.92); color:#e8e6f0;
     font:14px system-ui, sans-serif; box-shadow:0 12px 40px rgba(0,0,0,0.5);
   }
@@ -36,6 +37,7 @@
   .panel select {
     background:#26233a; color:#e8e6f0; border:1px solid #3a3654;
     border-radius:8px; padding:6px 8px; font:13px system-ui, sans-serif;
+    max-width:190px;
   }
   .panel input[type="range"] { width:140px; accent-color:#e08a3c; }
   .panel input[type="checkbox"] { width:18px; height:18px; accent-color:#e08a3c; }
@@ -51,6 +53,12 @@
   }
   .resumeBtn:hover { background:#f09a4c; }
   .hint { margin:10px 0 0; text-align:center; font-size:11px; opacity:0.45; }
+  .condDesc { margin:-2px 0 6px; font-size:12px; line-height:1.45; opacity:0.75; min-height:34px; }
+  .safetyNote {
+    margin:14px 0 0; padding:9px 11px; border-radius:9px;
+    background:rgba(224,90,90,0.12); border:1px solid rgba(224,90,90,0.35);
+    font-size:11.5px; line-height:1.5; color:#f0c9c0;
+  }
 </style>
 </head>
 <body>
@@ -60,6 +68,20 @@
   <div class="panel">
     <h2>Paused</h2>
     <p class="sub">the road will wait for you</p>
+
+    <div class="row">
+      <label for="condSel">Driver state</label>
+      <select id="condSel">
+        <option value="sober" selected>Sober</option>
+        <option value="alc1">Drunk — a couple of drinks</option>
+        <option value="alc2">Drunk — heavily impaired</option>
+        <option value="thc1">THC — mild</option>
+        <option value="thc2">THC — strong edible</option>
+        <option value="ket">Ketamine — K-hole</option>
+        <option value="fen">Fentanyl — sedated</option>
+      </select>
+    </div>
+    <p class="condDesc" id="condDesc"></p>
 
     <div class="row">
       <label for="timeSel">Time of day</label>
@@ -87,24 +109,45 @@
       <button class="toggleBtn" id="unitBtn">km/h</button>
     </div>
 
+    <div class="safetyNote">
+      ⚠ This is a fiction/simulation of impairment for gameplay only. Never drive
+      under the influence of alcohol or any drug — and note that real fentanyl
+      exposure can be fatal even in tiny amounts, and mixing substances is
+      especially dangerous.
+    </div>
+
     <button class="resumeBtn" id="resumeBtn">Resume driving</button>
-    <p class="hint">Esc or P also toggles pause</p>
+    <p class="hint">Esc or P also toggles pause · keys 1–7 switch driver state</p>
   </div>
 </div>
 <script>
 "use strict";
 /* ============================================================
-   ENDLESS ROAD — a chill pseudo-3D endless driver
+   ENDLESS ROAD v5 — a chill pseudo-3D endless driver
    Controls:  ← → or A/D steer · ↑/W gas · ↓/S brake
               SPACE/B handbrake (stay parked wherever you like)
               M music · H horn · F fullscreen · Esc/P pause
+              1–7 driver state (sober / drunk / THC / ketamine / fentanyl)
    On touch: hold left / right side of the screen to steer,
              or tap the ⏸ button for the pause menu.
+
+   The impairment model is fictionalised, but each state borrows
+   real symptoms: alcohol slows reaction time and causes
+   double vision + swerving; THC distorts time perception and
+   oversaturates colour; ketamine dissociates (K-hole episodes
+   with loss of motor control); fentanyl causes heavy sedation
+   and involuntary microsleeps ("nodding").
    ============================================================ */
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
+/* separate overlay canvas for the HUD: keeps text crisp while CSS filters blur the world */
+const hudCan = document.createElement("canvas");
+hudCan.style.cssText = "position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:5";
+document.body.appendChild(hudCan);
+const hctx = hudCan.getContext("2d");
 let W = 960, H = 540, DPR = 1;
+let lastCssFilt = "", ghostBuf = null;
 
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -112,6 +155,8 @@ function resize() {
   canvas.width  = Math.round(W * DPR);
   canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  hudCan.width  = canvas.width;  hudCan.height = canvas.height;
+  hctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 addEventListener("resize", resize);
 resize();
@@ -130,12 +175,18 @@ function mulberry32(seed) {
   };
 }
 const rng = mulberry32(20261226);
+const hexStr = a => "#" + a.map(v => Math.max(0, Math.min(255, v | 0)).toString(16).padStart(2, "0")).join("");
 const hexRGB = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
 const mixRGB = (a, b, t) => [lerp(a[0],b[0],t), lerp(a[1],b[1],t), lerp(a[2],b[2],t)];
 const css = (c, a) => a === undefined
   ? `rgb(${c[0]|0},${c[1]|0},${c[2]|0})`
   : `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
 const shade = (c, f) => [c[0]*f, c[1]*f, c[2]*f];
+/* smooth pseudo-noise in [-1,1] — used for swerving, sway and the
+   distorted speedometer (you can't trust your own instruments) */
+function snoise(t) {
+  return Math.sin(t * 1.3) * 0.5 + Math.sin(t * 2.7 + 1.7) * 0.3 + Math.sin(t * 5.1 + 0.6) * 0.2;
+}
 
 /* ---------------- constants ---------------- */
 const SEG_LEN   = 200;
@@ -148,7 +199,9 @@ const PLAYER_Z  = CAMERA_H * CAMERA_DEPTH;
 const DRAW_DIST = 240;
 const FOG_DENSITY = 4;
 
-const MAX_SPEED   = SEG_LEN * 60;    // 12000 u/s
+const MAX_SPEED   = SEG_LEN * 60;    // 12000 u/s (world units)
+const TOP_KMH     = 240;             // displayed top speed — physics stay in world units
+const UPM_KMH     = MAX_SPEED / TOP_KMH;   // world units per km/h (50)
 const CRUISE      = MAX_SPEED * 0.52;
 const ACCEL       = MAX_SPEED / 4.5;
 const BRAKING     = -MAX_SPEED;
@@ -156,6 +209,73 @@ const DECEL       = -MAX_SPEED / 5;
 const OFFROAD_DECEL = -MAX_SPEED / 2;
 const OFFROAD_LIMIT = MAX_SPEED / 4;
 const CENTRIFUGAL = 0.32;
+
+/* ---------------- impairment model ---------------- */
+const CONDS = {
+  sober: { label:"Sober", col:"#8fd48f",
+    desc:"Fully alert. Reaction time, judgement and vision all normal.",
+    blur:0, ghost:0, lag:0, steerGain:1, sway:0, twitch:0, sat:1,
+    timeScale:1, centrif:1, creep:0, lie:0, tunnel:0, green:0 },
+  alc1: { label:"Drunk · a couple of drinks", col:"#e0b04a",
+    desc:"You feel warm, funny and confident. Your reaction time and vision are already degraded — and you don't notice.",
+    blur:2, ghost:5, lag:0.28, steerGain:1.25, sway:0.35, twitch:0.10,
+    sat:1.05, timeScale:1, centrif:1.25, creep:0.04, lie:0.06, tunnel:0.08, green:0 },
+  alc2: { label:"Drunk · heavily impaired", col:"#e07a3c",
+    desc:"Well over the limit. The world is doubling, the steering overshoots, curves pull harder than you expect.",
+    blur:4, ghost:10, lag:0.5, steerGain:1.5, sway:0.8, twitch:0.25,
+    sat:1.1, timeScale:1, centrif:1.5, creep:0.08, lie:0.14, tunnel:0.15, green:0 },
+  thc1: { label:"THC · mild", col:"#7ac97a",
+    desc:"Time feels stretched, colours are vivid. Reaction is sluggish and distance judgement is off.",
+    blur:0, ghost:0, lag:0.35, steerGain:0.85, sway:0.15, twitch:0.15,
+    sat:1.45, timeScale:0.93, centrif:1, creep:0, lie:0.08, tunnel:0.05, green:0.35 },
+  thc2: { label:"THC · strong edible", col:"#4aa84a",
+    desc:"Everything is vivid and far away at once. The wheel flicks on its own; the speedometer lies to you.",
+    blur:1.5, ghost:3, lag:0.55, steerGain:0.7, sway:0.3, twitch:0.30,
+    sat:1.7, timeScale:0.86, centrif:1, creep:0, lie:0.15, tunnel:0.10, green:0.6 },
+  ket: { label:"Ketamine · K-hole", col:"#9a7ae0",
+    desc:"Dissociated — body not found, reality optional. Expect sudden 'drops' where control, time and sight all fail.",
+    blur:1, ghost:4, lag:0.4, steerGain:0.8, sway:0.4, twitch:0.35,
+    sat:0.55, timeScale:1, centrif:1.2, creep:0, lie:0.20, tunnel:0.30, green:0, episodes:true },
+  fen: { label:"Fentanyl · sedated", col:"#d05a5a",
+    desc:"Fighting sleep it won't win. Involuntary microsleeps ('nodding off') with total loss of control. Simulation only — real fentanyl can be fatal.",
+    blur:1, ghost:2, lag:0.3, steerGain:0.6, sway:0.1, twitch:0.05,
+    sat:0.8, timeScale:1, centrif:1, creep:0, lie:0.10, tunnel:0.45, green:0, dozes:true },
+};
+const BANNERS = {
+  sober: "Keys back in your own hands.",
+  alc1: "A couple of drinks in — you feel fine. You are not fine.",
+  alc2: "Way over the limit. Everything is already doubling.",
+  thc1: "Baked. Time is going to feel wrong.",
+  thc2: "Strong edibles. Good luck with distances.",
+  ket: "Heading under. Hold on to being awake.",
+  fen: "Sedated. Your body is starting to shut down.\n(Simulation — real fentanyl exposure can be fatal.)",
+};
+const COND_ORDER = ["sober","alc1","alc2","thc1","thc2","ket","fen"];
+let condKey = "sober";
+const cond = () => CONDS[condKey];
+
+/* impairment runtime state */
+let impClock = 0;                    // scaled clock driving sway/noise
+let impT = 0;                        // unscaled time under current state
+let bannerText = "", bannerT = 0;
+const steerHist = [];                // {t, v} ring buffer for reaction delay
+let twitchV = 0;                     // random wheel-flick impulses
+let lastTotalSteer = 0;              // for tyre screech
+let camFloat = 0;                    // ketamine floating-camera offset
+let fallBlend = 0, kFall = false, kTimer = 12, kLeft = 0;   // K-hole episodes
+let dozing = false, dTimer = 6, dLeft = 0, driftDir = 1, hbT = 0; // fentanyl nodding
+let lidClose = 0, residLag = 0;      // eyelids + post-nod confusion
+
+function setCondition(key, syncUI = true) {
+  if (!CONDS[key]) key = "sober";
+  condKey = key;
+  bannerText = BANNERS[key]; bannerT = key === "sober" ? 2.5 : 5;
+  // reset impairment runtime
+  impClock = 0; impT = 0; steerHist.length = 0; twitchV = 0; camFloat = 0;
+  fallBlend = 0; kFall = false; kTimer = 10 + rng() * 14; kLeft = 0;
+  dozing = false; dTimer = 4 + rng() * 6; dLeft = 0; lidClose = 0; residLag = 0;
+  if (syncUI) { condSel.value = key; condDesc.textContent = CONDS[key].desc; }
+}
 
 /* ---------------- palettes (theme cycle) ---------------- */
 const THEMES = [
@@ -181,7 +301,7 @@ function paletteAt(segIndex) {
   if (timeOfDay >= 0) {
     const th = THEMES[timeOfDay];
     const out = {};
-    for (const key of PAL_KEYS) out[key] = th[key+"C"];
+    for (const key of PAL_KEYS) { out[key] = th[key]; out[key+"C"] = th[key+"C"]; }
     out.stars = th.stars;
     return out;
   }
@@ -191,7 +311,7 @@ function paletteAt(segIndex) {
   let t = 0;
   if (local > ZONE_LEN - ZONE_FADE) t = (local - (ZONE_LEN - ZONE_FADE)) / ZONE_FADE;
   const out = {};
-  for (const key of PAL_KEYS) out[key] = mixRGB(a[key+"C"], b[key+"C"], t);
+  for (const key of PAL_KEYS) { const m = mixRGB(a[key+"C"], b[key+"C"], t); out[key] = hexStr(m); out[key+"C"] = m; }
   out.stars = lerp(a.stars, b.stars, t);
   return out;
 }
@@ -301,6 +421,9 @@ addEventListener("keydown", e => {
   if (k === "f") toggleFullscreen();
   if (k === " " || k === "b") { handbrake = !handbrake; }
   if (k === "escape" || k === "p") togglePause();
+  // 1–7: switch driver state (sober → drunk → THC → ketamine → fentanyl)
+  const di = "1234567".indexOf(k);
+  if (di >= 0) setCondition(COND_ORDER[di]);
   initAudio();
 });
 addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
@@ -325,7 +448,7 @@ function updateTouch() {
 
 /* ---------------- audio ---------------- */
 let AC = null, master = null, engineOsc = null, engineOsc2 = null, engineGain = null, engineFilter = null;
-let windGain = null, gravelGain = null, noiseBuf = null, musicOn = false, chordIdx = 0, delayNode = null;
+let windGain = null, gravelGain = null, screechGain = null, noiseBuf = null, musicOn = false, chordIdx = 0, delayNode = null;
 let volumeLevel = 0.55;              // 0..1, controlled from the pause menu
 function applyVolume() { if (master) master.gain.value = volumeLevel; }
 function initAudio() {
@@ -356,6 +479,12 @@ function initAudio() {
   gravelGain = AC.createGain(); gravelGain.gain.value = 0;
   grav.connect(lp); lp.connect(gravelGain); gravelGain.connect(master);
   grav.start();
+  // tyre screech (hard steering / hard braking at speed)
+  const scr = AC.createBufferSource(); scr.buffer = noiseBuf; scr.loop = true;
+  const sbp = AC.createBiquadFilter(); sbp.type = "bandpass"; sbp.frequency.value = 1150; sbp.Q.value = 1.4;
+  screechGain = AC.createGain(); screechGain.gain.value = 0;
+  scr.connect(sbp); sbp.connect(screechGain); screechGain.connect(master);
+  scr.start();
   // music delay bus
   delayNode = AC.createGain(); delayNode.gain.value = 0.35;
   const dl = AC.createDelay(1.5); dl.delayTime.value = 0.62;
@@ -446,6 +575,21 @@ function playHorn(base) {
     o.connect(lp); o.start(t); o.stop(t + 0.45);
   }
 }
+/* slow double heartbeat — fentanyl nodding-off */
+function heartbeat() {
+  if (!AC) return;
+  const t = AC.currentTime;
+  for (const [dt0, f] of [[0, 52], [0.3, 44]]) {
+    const o = AC.createOscillator(); o.type = "sine";
+    o.frequency.setValueAtTime(f, t + dt0);
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0, t + dt0);
+    g.gain.linearRampToValueAtTime(0.22, t + dt0 + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dt0 + 0.28);
+    o.connect(g); g.connect(master);
+    o.start(t + dt0); o.stop(t + dt0 + 0.32);
+  }
+}
 function updateAudio(speedRatio, throttle, offroad) {
   if (!AC) return;
   const t = AC.currentTime;
@@ -456,6 +600,11 @@ function updateAudio(speedRatio, throttle, offroad) {
   engineFilter.frequency.setTargetAtTime(260 + speedRatio * 900, t, 0.1);
   windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.05, t, 0.15);
   gravelGain.gain.setTargetAtTime(offroad ? 0.05 + speedRatio * 0.1 : 0, t, 0.08);
+}
+/* tyres squealing: hard steering or hard braking at speed */
+function setScreech(amount) {
+  if (!AC || !screechGain) return;
+  screechGain.gain.setTargetAtTime(clamp(amount, 0, 0.12), AC.currentTime, 0.07);
 }
 
 /* ---------------- background scenery caches ---------------- */
@@ -484,7 +633,6 @@ function drawRidge(ridge, color, parallax, baseY, amp) {
   ctx.lineTo(W + 10, H);
   ctx.closePath(); ctx.fill();
 }
-
 /* ---------------- game state ---------------- */
 let position = 0, playerX = 0, speed = 0;
 let bgOffset = 0, shake = 0, bumpPhase = 0, hitFlash = 0;
@@ -508,26 +656,78 @@ function project(p, camX, camY, camZ) {
 
 /* ---------------- update ---------------- */
 function update(dt) {
+  const C = cond();
+  const dtReal = dt;
+  impT += dt;
+
+  /* --- ketamine: K-hole "drops" — sudden loss of motor control, time and vision --- */
+  if (C.episodes) {
+    if (kFall) { kLeft -= dt; if (kLeft <= 0) { kFall = false; kTimer = 10 + rng() * 16; } }
+    else { kTimer -= dt; if (kTimer <= 0) kFall = true; }
+  }
+  fallBlend += ((kFall ? 1 : 0) - fallBlend) * Math.min(1, dt * 2.5);
+
+  /* --- fentanyl: involuntary microsleeps ("nodding off") --- */
+  if (C.dozes) {
+    if (!dozing) {
+      dTimer -= dt;
+      lidClose = Math.max(0, lidClose - dt * 2);
+      if (dTimer <= 0) { dozing = true; dLeft = 1.6 + rng() * 2; driftDir = rng() < 0.5 ? -1 : 1; hbT = 0; }
+    } else {
+      dLeft -= dt;
+      lidClose = Math.min(1, lidClose + dt * 2.8);
+      hbT -= dt; if (hbT <= 0) { heartbeat(); hbT = 1.1 + rng() * 0.35; }
+      if (dLeft <= 0) { dozing = false; residLag = 2; dTimer = 5 + rng() * 8; }
+    }
+  } else lidClose = 0;
+  residLag = Math.max(residLag - dt, 0);
+
+  // subjective time dilation (THC / K-holes stretch time out)
+  dt *= C.timeScale * (1 - 0.35 * fallBlend);
+  impClock += dt;
+
   const baseIdx = segIndexOf(position);
   extendTrack(baseIdx + DRAW_DIST + 60);
-  const frontZ = position + PLAYER_Z;
+  let frontZ = position + PLAYER_Z;
   const playerSeg = segments[segIndexOf(frontZ)];
   const speedPct = speed / MAX_SPEED;
-  const steer = (isDown("arrowleft","a") ? -1 : 0) + (isDown("arrowright","d") ? 1 : 0) + touchSteer;
+
+  /* steering runs through a delay buffer: impaired drivers react late */
+  const rawSteer = (isDown("arrowleft","a") ? -1 : 0) + (isDown("arrowright","d") ? 1 : 0) + touchSteer;
+  steerHist.push({ t: impClock, v: rawSteer });
+  while (steerHist.length > 400) steerHist.shift();
+  const lag = C.lag + (residLag > 0 ? 0.5 : 0) + 0.8 * fallBlend;
+  let steer = rawSteer;
+  if (lag > 0.01) {
+    const target = impClock - lag;
+    for (let i = steerHist.length - 1; i >= 0; i--) {
+      if (steerHist[i].t <= target) { steer = steerHist[i].v; break; }
+    }
+  }
+  steer *= C.steerGain * (1 - 0.85 * fallBlend);           // overcorrection gain / K-hole loss of control
+  if (rng() < C.twitch * dt * 6) twitchV += (rng() - 0.5) * C.twitch * 5; // random wheel flick
+  twitchV -= twitchV * Math.min(1, dt * 3);
+  steer = clamp(steer + twitchV, -1.6, 1.6);
+  lastTotalSteer = steer;
 
   const dx = dt * 1.9 * Math.max(0.25, speedPct);
   playerX += dx * steer;
-  playerX -= dx * speedPct * playerSeg.curve * CENTRIFUGAL;
+  playerX -= dx * speedPct * playerSeg.curve * CENTRIFUGAL * C.centrif;
+  if (C.sway > 0)   // drunk swerving / dissociated drift
+    playerX += snoise(impClock * (condKey.startsWith("alc") ? 0.9 : 0.5)) * C.sway * dt * (0.4 + 0.6 * speedPct) * 2.2;
+  if (dozing) playerX += driftDir * dt * 0.22;             // rolling toward the shoulder
   playerX = clamp(playerX, -2.4, 2.4);
 
   const offroad = Math.abs(playerX) > 1 && speed > OFFROAD_LIMIT;
-  const gas = isDown("arrowup","w") || touchGas || (!isDown("arrowdown","s") && speed < CRUISE);
+  let gas = isDown("arrowup","w") || touchGas || (!isDown("arrowdown","s") && speed < CRUISE);
+  if (dozing) gas = false;                                 // foot lifts off the pedal during a blackout
 
-  if (handbrake) speed = Math.max(0, speed - MAX_SPEED * 1.2 * dt); // yank it to a standstill and hold
+  if (handbrake) speed = Math.max(0, speed - MAX_SPEED * 1.2 * dt); // yank to a full stop and hold
   else if (isDown("arrowdown","s")) speed += BRAKING * dt * 0.5;
   else if (offroad) speed += OFFROAD_DECEL * dt * 0.6;
-  else if (gas) speed = Math.min(speed + ACCEL * dt, MAX_SPEED);
+  else if (gas) speed = Math.min(speed + ACCEL * dt, MAX_SPEED * (1 + C.creep)); // drunk drivers lean on it
   else speed += DECEL * dt;
+  if (dozing) speed += DECEL * 1.5 * dt;                  // coasting down while nodding out
   speed = clamp(speed, 0, MAX_SPEED);
 
   if (Math.abs(playerX) > 1 && speed > 0) {
@@ -535,437 +735,505 @@ function update(dt) {
     bumpPhase += dt * speed * 0.02;
   } else shake = Math.max(shake - dt * 3, 0);
 
+  camFloat = C.episodes ? Math.sin(impClock * 1.6) * 26 * fallBlend : 0; // ketamine float
+
   position += speed * dt;
   distUnits += speed * dt;
   bgOffset += playerSeg.curve * speedPct * dt * 130;
   hitFlash = Math.max(hitFlash - dt * 2.5, 0);
   treeCd = Math.max(treeCd - dt, 0);
   hintAlpha = Math.max(hintAlpha - dt * 0.07, 0);
+  bannerT = Math.max(bannerT - dtReal, 0);
 
-  // traffic
-  for (const c of cars) {
-    c.z += c.speed * dt;
-    c.offset += Math.sin(c.z * 0.0004 + c.wobble) * dt * 0.06;
-    c.offset = clamp(c.offset, -0.75, 0.75);
-    c.touchCd = Math.max(c.touchCd - dt, 0);
-    const rel = c.z - frontZ;
-    // just got overtaken? whoosh past the ear
-    if (c.wasAhead && rel < -SEG_LEN && Math.abs(playerX - c.offset) < 1.0 && speedPct > 0.25) {
-      whooshSound((c.offset - playerX) * 1.2);
-      if (Math.abs(playerX - c.offset) < 0.5 && rng() < 0.3) playHorn(320 + rng() * 120);
+  // traffic: drive forward, recycle around the player, bucket-sync for the renderer
+  frontZ = position + PLAYER_Z;   // refreshed after position advanced
+  for (const car of cars) {
+    car.z += dt * car.speed;
+    car.wobble += dt * 0.5;
+    car.offset = clamp(car.offset + Math.sin(car.wobble) * dt * 0.06, -0.8, 0.8);
+    car.touchCd = Math.max(0, car.touchCd - dt);
+    const rel = car.z - frontZ;                    // keep the pack around the player
+    if (rel > DRAW_DIST * SEG_LEN || rel < -PLAYER_Z - 2000) { recycleCar(car); continue; }
+    const idx = segIndexOf(car.z);
+    if (idx !== car.segIdx) {
+      removeFromBucket(car);
+      if (segments[idx]) { segments[idx].cars.push(car); car.segIdx = idx; }
     }
-    c.wasAhead = rel > SEG_LEN;
-    if (c.z < position - SEG_LEN * 20) { recycleCar(c); continue; }
-    const ni = segIndexOf(c.z);
-    if (ni !== c.segIdx) {
-      removeFromBucket(c);
-      extendTrack(ni + 5);
-      segments[ni].cars.push(c);
-      c.segIdx = ni;
+    // whoosh on a clean overtaken pass, panned to the passing side
+    const isAhead = car.z > frontZ;
+    if (!isAhead && car.wasAhead && Math.abs(car.offset - playerX) < 0.5 && speed > MAX_SPEED * 0.3)
+      whooshSound(clamp((playerX - car.offset) * 2, -1, 1));
+    car.wasAhead = isAhead;
+    // collision — slow down, thud, shake, shove back toward the tarmac
+    const gap = car.z - frontZ;
+    if (gap > -60 && gap < 160 && Math.abs(car.offset - playerX) < 0.32 && car.touchCd <= 0) {
+      speed = Math.min(speed, car.speed * 0.4);
+      position = Math.max(0, car.z - PLAYER_Z - 140);
+      playerX += playerX > car.offset ? 0.35 : -0.35;
+      hitFlash = 1; shake = 1;
+      thudSound(clamp(0.35 + speed / MAX_SPEED * 0.5, 0, 1));
+      car.touchCd = 1.2;
     }
   }
 
-  // collisions with traffic — soft, physical, no teleporting
-  const pSeg = segments[segIndexOf(frontZ)];
-  if (pSeg) {
-    for (const c of pSeg.cars) {
-      const dz = c.z - frontZ;
-      const dxo = playerX - c.offset;
-      if (dz > -SEG_LEN * 0.6 && dz < SEG_LEN * 1.4 && Math.abs(dxo) < 0.38) {
-        if (c.touchCd <= 0) {
-          const impact = clamp((speed - c.speed) / MAX_SPEED * 2.4 + 0.15, 0.15, 1);
-          thudSound(impact);
-          shake = Math.max(shake, impact * 0.65);
-          hitFlash = Math.min(hitFlash + impact * 0.35, 0.5);
-          c.touchCd = 0.9;
-          bumpPhase += 2; // little vertical jolt
-        }
-        const push = dxo >= 0 ? 1 : -1;
-        speed += (Math.min(speed, c.speed) * 0.95 - speed) * Math.min(1, dt * 5); // ease toward bumper speed
-        playerX += push * dt * 1.7;                       // nudge us aside
-        c.offset -= push * dt * 0.9;                     // and shove the car along
-      }
-    }
-  }
-  // roadside scenery — trees are solid, bushes only rustle past
-  {
-    const tIdx = segIndexOf(frontZ);
-    const reach = Math.max(SEG_LEN * 0.5, speed * dt + SEG_LEN * 0.4); // no tunneling at speed
-    for (let i = Math.max(0, tIdx - 1); i <= tIdx + 1 && i < segments.length; i++) {
+  /* roadside collisions: trees punish deep off-roading (bushes just rustle) */
+  if (Math.abs(playerX) > 0.95 && speed > OFFROAD_LIMIT * 0.6) {
+    const sIdx = segIndexOf(frontZ);
+    for (let i = sIdx; i <= sIdx + 1 && i < segments.length; i++) {
+      let hit = false;
       for (const sp of segments[i].sprites) {
-        const dz = (i + sp.frac) * SEG_LEN - frontZ;
-        if (dz < -reach || dz > reach) continue;
-        const soft = sp.type === "bush";
-        const wHit = soft ? 0.3 : 0.16 + sp.scale * 0.16;  // canopy half-width, road units
-        const dxo = playerX - sp.offset;
-        if (Math.abs(dxo) >= wHit) continue;
-        if (!soft && treeCd > 0) continue;                 // one proper thump per scrape
-        if (soft) {
-          speed *= 1 - dt * 1.5;                           // push through, lose a little pace
-          shake = Math.min(shake + dt * 2, 0.4);
-        } else {
-          const impact = clamp(speed / MAX_SPEED, 0.05, 1);
-          treeCd = 0.6;
-          thudSound(clamp(impact * 1.1 + 0.2, 0.2, 1));
-          shake = Math.max(shake, 0.5 + impact * 0.5);
-          hitFlash = Math.min(hitFlash + 0.25 + impact * 0.25, 0.6);
-          bumpPhase += 3;                                 // vertical jolt
-          speed = Math.min(speed, MAX_SPEED * 0.06);      // stop dead against the trunk
-          playerX += (dxo >= 0 ? 1 : -1) * dt * 2.2;      // bounce back off it
-        }
+        if (sp.type === "bush") continue;
+        if (Math.sign(sp.offset || 1) !== Math.sign(playerX)) continue;
+        const d = Math.abs(sp.offset);
+        if (Math.abs(playerX) > d - 0.12 && Math.abs(playerX) < d + 0.2) { hit = true; break; }
+      }
+      if (hit && treeCd <= 0) {
+        speed *= 0.3; shake = 1; hitFlash = 0.8; treeCd = 0.7;
+        playerX = clamp(playerX, -0.9, 0.9);        // bounced back toward the road
+        thudSound(0.85);
+        break;
       }
     }
   }
-  updateAudio(speed / MAX_SPEED, gas ? 1 : 0, offroad);
+
+  /* tyre screech — hard steering or heavy braking at speed */
+  const hardSteer = Math.abs(lastTotalSteer) > 0.75 && speedPct > 0.55 && Math.abs(playerX) <= 1;
+  const hardBrake = (isDown("arrowdown","s") || handbrake) && speedPct > 0.5;
+  setScreech((hardSteer ? 0.05 + 0.07 * (speedPct - 0.55) / 0.45 : 0) + (hardBrake ? 0.04 : 0));
+
+  updateAudio(speed / MAX_SPEED, gas ? 1 : 0, Math.abs(playerX) > 1);
 }
 
 /* ---------------- render helpers ---------------- */
+const rgbs = a => `rgb(${a[0] | 0},${a[1] | 0},${a[2] | 0})`;
+const mixc = (a, b, t) => rgbs(mixRGB(a, b, clamp(t, 0, 1)));
+
 function poly(x1, y1, x2, y2, x3, y3, x4, y4, color) {
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4);
   ctx.closePath(); ctx.fill();
 }
-function roundRect(x, y, w, h, r) {
+
+function roundRect(x, y, w, h, r, c = ctx) {
   r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath(); ctx.fill();
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
 }
-function drawTreeSprite(pal, x, yBottom, wHalf, sp, fog) {
-  const h = sp.scale * wHalf * 1.35;
-  const g = 0.75 + sp.hue * 0.5;
-  ctx.save();
-  ctx.globalAlpha = clamp(fog, 0, 1);
+
+function drawTreeSprite(x, yB, w, h, sp, fg, pal) {
+  const hv = 0.82 + sp.hue * 0.36;
+  const base = mixRGB(pal.treeC, pal.fogC, fg * 0.85).map(c => Math.min(255, c * hv));
+  const trunk = mixRGB([74, 52, 34], pal.fogC, fg * 0.85);
+  ctx.fillStyle = rgbs(trunk);
+  if (sp.type === "bush") {
+    ctx.beginPath();
+    ctx.ellipse(x, yB - h * 0.3, w * 0.55, h * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  ctx.fillRect(x - w * 0.07, yB - h * 0.2, w * 0.14, h * 0.2);
+  ctx.fillStyle = rgbs(base);
   if (sp.type === "pine") {
-    const trunkW = Math.max(1, h * 0.05);
-    ctx.fillStyle = css(shade(pal.tree, 0.7));
-    ctx.fillRect(x - trunkW / 2, yBottom - h * 0.25, trunkW, h * 0.25);
     for (let i = 0; i < 3; i++) {
-      const lw = h * (0.42 - i * 0.1), ly = yBottom - h * (0.2 + i * 0.28), lh = h * 0.42;
-      ctx.fillStyle = css(shade(pal.tree, g * (1 - i * 0.08)));
+      const yy = yB - h * (0.16 + i * 0.22);
+      const ww = w * (1 - i * 0.26);
       ctx.beginPath();
-      ctx.moveTo(x - lw, ly); ctx.lineTo(x + lw, ly); ctx.lineTo(x, ly - lh);
+      ctx.moveTo(x - ww / 2, yy);
+      ctx.lineTo(x + ww / 2, yy);
+      ctx.lineTo(x, yy - h * 0.36);
       ctx.closePath(); ctx.fill();
     }
-  } else if (sp.type === "round") {
-    const trunkW = Math.max(1, h * 0.07);
-    ctx.fillStyle = css(shade(pal.tree, 0.55));
-    ctx.fillRect(x - trunkW / 2, yBottom - h * 0.5, trunkW, h * 0.5);
-    ctx.fillStyle = css(shade(pal.tree, g));
-    ctx.beginPath();
-    ctx.arc(x, yBottom - h * 0.62, h * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-  } else { // bush
-    ctx.fillStyle = css(shade(pal.tree, g * 1.1));
-    ctx.beginPath();
-    ctx.ellipse(x, yBottom - h * 0.25, h * 0.55, h * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.ellipse(x, yB - h * 0.56, w * 0.5, h * 0.44, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x - w * 0.24, yB - h * 0.4, w * 0.3, h * 0.28, 0, 0, Math.PI * 2); ctx.fill();
   }
-  ctx.restore();
 }
-function drawCarSprite(pal, x, yBottom, wHalf, car, fog) {
-  const cw = wHalf * 0.34;           // car width px
-  const ch = cw * 0.72;              // car height px
-  ctx.save();
-  ctx.globalAlpha = clamp(fog, 0, 1);
-  // shadow
+
+function drawCarSprite(x, yB, w, h, col, fg, fogC) {
+  const c = mixRGB(col, fogC, fg * 0.75);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
-  ctx.beginPath(); ctx.ellipse(x, yBottom, cw * 0.62, ch * 0.16, 0, 0, Math.PI * 2); ctx.fill();
-  // body
-  const body = hexRGB(car.color);
-  ctx.fillStyle = css(shade(body, 0.85));
-  roundRect(x - cw / 2, yBottom - ch * 0.62, cw, ch * 0.55, cw * 0.09);
-  // roof
-  ctx.fillStyle = css(shade(body, 1.05));
-  roundRect(x - cw * 0.36, yBottom - ch, cw * 0.72, ch * 0.45, cw * 0.08);
-  // window
-  ctx.fillStyle = "rgba(20,26,40,0.9)";
-  roundRect(x - cw * 0.30, yBottom - ch * 0.95, cw * 0.60, ch * 0.22, cw * 0.05);
-  // tail lights
-  ctx.fillStyle = "#ff5040";
-  ctx.fillRect(x - cw * 0.44, yBottom - ch * 0.42, cw * 0.14, ch * 0.12);
-  ctx.fillRect(x + cw * 0.30, yBottom - ch * 0.42, cw * 0.14, ch * 0.12);
-  ctx.restore();
+  ctx.beginPath(); ctx.ellipse(x, yB, w * 0.56, h * 0.11, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = rgbs(mixRGB(c, [0, 0, 0], 0.3));           // cabin
+  roundRect(x - w * 0.36, yB - h * 0.96, w * 0.72, h * 0.42, h * 0.09); ctx.fill();
+  ctx.fillStyle = rgbs(c);                                    // body
+  roundRect(x - w * 0.5, yB - h * 0.62, w, h * 0.56, h * 0.1); ctx.fill();
+  ctx.fillStyle = "rgba(150,190,230,0.85)";                  // rear window
+  roundRect(x - w * 0.28, yB - h * 0.9, w * 0.56, h * 0.24, h * 0.05); ctx.fill();
+  ctx.fillStyle = "#ff3b2f";                                 // tail lights
+  ctx.fillRect(x - w * 0.46, yB - h * 0.5, w * 0.15, h * 0.1);
+  ctx.fillRect(x + w * 0.31, yB - h * 0.5, w * 0.15, h * 0.1);
+  ctx.fillStyle = "#14141a";                                 // wheels
+  ctx.fillRect(x - w * 0.54, yB - h * 0.13, w * 0.13, h * 0.13);
+  ctx.fillRect(x + w * 0.41, yB - h * 0.13, w * 0.13, h * 0.13);
 }
-function drawPlayerCar(cx, cy, scale, steerLean, bounce) {
-  const cw = 150 * scale, ch = cw * 0.62;
+
+/* player car — drawn last, always in frame; braking lights up the tail */
+function drawPlayerCar(cx, yB, k, lean, bounce, braking) {
+  const w = 150 * k, h = 92 * k;
   ctx.save();
-  ctx.translate(cx, cy + bounce);
-  ctx.rotate(steerLean * 0.05);
-  // shadow
-  ctx.fillStyle = "rgba(0,0,0,0.4)";
-  ctx.beginPath(); ctx.ellipse(0, 4, cw * 0.55, ch * 0.16, 0, 0, Math.PI * 2); ctx.fill();
-  // wheels
-  ctx.fillStyle = "#111";
-  ctx.fillRect(-cw * 0.52, -ch * 0.34, cw * 0.14, ch * 0.4);
-  ctx.fillRect(cw * 0.38, -ch * 0.34, cw * 0.14, ch * 0.4);
-  // body
-  ctx.fillStyle = "#d2453f";
-  roundRect(-cw / 2, -ch * 0.75, cw, ch * 0.68, cw * 0.07);
-  // cabin
-  ctx.fillStyle = "#a82f2c";
-  roundRect(-cw * 0.34, -ch * 1.12, cw * 0.68, ch * 0.45, cw * 0.08);
-  // rear window
-  ctx.fillStyle = "rgba(24,30,46,0.95)";
-  roundRect(-cw * 0.27, -ch * 1.05, cw * 0.54, ch * 0.26, cw * 0.05);
-  // lights
-  ctx.fillStyle = hitFlash > 0 ? "#fff" : "#ff6a50";
-  ctx.fillRect(-cw * 0.44, -ch * 0.5, cw * 0.16, ch * 0.14);
-  ctx.fillRect(cw * 0.28, -ch * 0.5, cw * 0.16, ch * 0.14);
+  ctx.translate(cx, yB + bounce);
+  ctx.rotate(lean * 0.055);
+
+  /* shadow */
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.beginPath(); ctx.ellipse(0, 2, w * 0.56, h * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+
+  /* wheels */
+  ctx.fillStyle = "#101016";
+  ctx.fillRect(-w * 0.52, -h * 0.16, w * 0.16, h * 0.17);
+  ctx.fillRect(w * 0.36, -h * 0.16, w * 0.16, h * 0.17);
+
+  /* body */
+  ctx.fillStyle = "#c8352e";
+  roundRect(-w * 0.5, -h * 0.6, w, h * 0.5, h * 0.12); ctx.fill();
+  ctx.fillStyle = "#a02622";
+  roundRect(-w * 0.5, -h * 0.34, w, h * 0.24, h * 0.08); ctx.fill();
+
+  /* cabin + rear window */
+  ctx.fillStyle = "#8e1f1b";
+  roundRect(-w * 0.36, -h * 0.95, w * 0.72, h * 0.42, h * 0.1); ctx.fill();
+  ctx.fillStyle = "rgba(160,200,240,0.85)";
+  roundRect(-w * 0.28, -h * 0.88, w * 0.56, h * 0.24, h * 0.06); ctx.fill();
+
+  /* tail lights + glow when braking */
+  const lit = braking ? 1 : 0.55;
+  ctx.fillStyle = `rgba(255,59,47,${lit})`;
+  ctx.fillRect(-w * 0.46, -h * 0.52, w * 0.18, h * 0.12);
+  ctx.fillRect(w * 0.28, -h * 0.52, w * 0.18, h * 0.12);
+  if (braking) {
+    const gl = ctx.createRadialGradient(0, -h * 0.45, 4, 0, -h * 0.45, w * 0.7);
+    gl.addColorStop(0, "rgba(255,60,40,0.35)");
+    gl.addColorStop(1, "rgba(255,60,40,0)");
+    ctx.fillStyle = gl;
+    ctx.fillRect(-w * 0.75, -h, w * 1.5, h);
+  }
+
+  /* plate */
+  ctx.fillStyle = "#e8e4d8";
+  ctx.fillRect(-w * 0.09, -h * 0.3, w * 0.18, h * 0.09);
   ctx.restore();
 }
 
-/* ---------------- render ---------------- */
 function render(now) {
   const baseIdx = segIndexOf(position);
   const basePercent = (position % SEG_LEN) / SEG_LEN;
-  const playerSeg = segments[segIndexOf(position + PLAYER_Z)];
-  const playerPercent = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
-  const playerY = lerp(playerSeg.p1.world.y, playerSeg.p2.world.y, playerPercent);
+  const pSeg = segments[segIndexOf(position + PLAYER_Z)];
+  const pPct = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
+  const playerY = lerp(pSeg.p1.world.y, pSeg.p2.world.y, pPct);
+  const camX = playerX * ROAD_W, camY = playerY + CAMERA_H - camFloat;  // camFloat lifts the camera in K-holes
   const pal = paletteAt(baseIdx);
   const speedPct = speed / MAX_SPEED;
-  const HK = H / 540; // ui/prop scale for taller windows
+  const HK = H / 540;
+  const C = cond();
 
   ctx.save();
-  if (shake > 0.01) ctx.translate((Math.random()-0.5)*8*shake, (Math.random()-0.5)*6*shake);
+  if (shake > 0.01) ctx.translate((Math.random()-0.5)*9*shake, (Math.random()-0.5)*6*shake);
+
+  /* impairment hits the whole world via ONE GPU-composited CSS filter on the canvas.
+     (ctx.filter would re-filter every single draw call — road, trees, cars — and crawl.) */
+  let filt = "";
+  if (C.blur > 0 || lidClose > 0.05) filt += `blur(${(C.blur + lidClose*2.2).toFixed(1)}px) `;
+  if (C.sat !== 1) filt += `saturate(${C.sat}) `;
+  if (fallBlend > 0.02) filt += `invert(${(0.5*fallBlend*(0.65+0.35*Math.sin(impClock*6))).toFixed(2)}) `;
+  filt = filt.trim();
+  if (filt !== lastCssFilt) { canvas.style.filter = filt || "none"; lastCssFilt = filt; }
 
   /* sky */
-  const grad = ctx.createLinearGradient(0, 0, 0, H * 0.72);
-  grad.addColorStop(0, css(pal.sky0));
-  grad.addColorStop(1, css(pal.sky1));
-  ctx.fillStyle = grad;
-  ctx.fillRect(-20, -20, W + 40, H + 40);
+  const skyG = ctx.createLinearGradient(0, -20, 0, H * 0.6);
+  skyG.addColorStop(0, pal.sky0); skyG.addColorStop(1, pal.sky1);
+  ctx.fillStyle = skyG;
+  ctx.fillRect(-30, -30, W + 60, H * 0.62);
 
-  /* stars */
-  if (pal.stars > 0.02) {
+  /* stars fade in as the sky darkens */
+  const lum = (pal.sky0C[0]*0.3 + pal.sky0C[1]*0.6 + pal.sky0C[2]*0.1) / 255;
+  const night = clamp((0.32 - lum) * 4, 0, 1);
+  if (night > 0.02) {
     ctx.fillStyle = "#fff";
-    for (const s of stars) {
-      const tw = 0.5 + 0.5 * Math.sin(now * 0.001 + s.tw);
-      ctx.globalAlpha = pal.stars * tw * 0.9;
-      ctx.fillRect(s.x * W, s.y * H, s.s, s.s);
+    for (const st of stars) {
+      const a = night * (0.35 + 0.65 * Math.abs(Math.sin(now * 0.001 * st.tw + st.x * 40)));
+      if (a < 0.05) continue;
+      ctx.globalAlpha = a;
+      ctx.fillRect(st.x * W, st.y * H * 0.5, st.s, st.s);
     }
     ctx.globalAlpha = 1;
   }
 
   /* sun / moon */
-  const sunX = W * 0.5 - bgOffset * 0.06 - playerX * 30;
-  const sunY = H * 0.34;
-  const sg = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 120 * HK);
-  sg.addColorStop(0, css(pal.sun, 0.95));
-  sg.addColorStop(0.25, css(pal.sun, 0.5));
-  sg.addColorStop(1, css(pal.sun, 0));
-  ctx.fillStyle = sg;
-  ctx.fillRect(sunX - 130 * HK, sunY - 130 * HK, 260 * HK, 260 * HK);
-  ctx.fillStyle = css(pal.sun, 0.9);
-  ctx.beginPath(); ctx.arc(sunX, sunY, 26 * HK, 0, Math.PI * 2); ctx.fill();
+  const sunX = W * 0.5 + Math.sin(bgOffset * 0.0016 + 1) * W * 0.34;
+  const sunY = H * 0.44;
+  const halo = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, 90 * HK);
+  halo.addColorStop(0, pal.sun);
+  halo.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = halo;
+  ctx.fillRect(sunX - 95 * HK, sunY - 95 * HK, 190 * HK, 190 * HK);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = pal.sun;
+  ctx.beginPath(); ctx.arc(sunX, sunY, (16 - 5 * night) * HK, 0, Math.PI * 2); ctx.fill();
 
-  /* mountains */
-  drawRidge(ridgeFar, css(shade(pal.fog, 0.72), 0.9), 0.25, H * 0.56, 130 * HK);
-  drawRidge(ridgeNear, css(shade(pal.tree, 1.4), 0.95), 0.55, H * 0.60, 90 * HK);
-
-  /* ground base */
-  ctx.fillStyle = css(pal.grass0);
-  ctx.fillRect(-20, H * 0.58, W + 40, H);
-
-  /* road; every projected segment is kept for the sprite pass */
-  let maxy = H, x = 0, dx = -(segments[baseIdx].curve * basePercent);
-  const camX = playerX * ROAD_W, camY = playerY + CAMERA_H;
-  const projSegs = [];
+  /* parallax ridges + ground below the vanishing point */
+  drawRidge(ridgeFar, rgbs(mixRGB(pal.fogC, [10, 12, 24], 0.45)), 0.15, H * 0.52, H * 0.16);
+  drawRidge(ridgeNear, rgbs(mixRGB(pal.fogC, [8, 10, 18], 0.7)), 0.35, H * 0.53, H * 0.1);
+  ctx.fillStyle = pal.grass0;
+  ctx.fillRect(-30, H * 0.52, W + 60, H * 0.5);
+  /* road strip, near -> far */
+  const playerCurve = (segments[segIndexOf(position + PLAYER_Z)] || { curve: 0 }).curve;
+  let maxY = H, xoff = 0, dxoff = -(playerCurve * basePercent);
   for (let n = 0; n < DRAW_DIST; n++) {
-    const seg = segments[baseIdx + n];
-    seg.fog = 1 / Math.pow(Math.E, (n / DRAW_DIST) * (n / DRAW_DIST) * FOG_DENSITY);
-    seg.clip = maxy;
-    project(seg.p1, camX - x,      camY, position);
-    project(seg.p2, camX - x - dx, camY, position);
-    x += dx; dx += seg.curve;
-    projSegs.push(seg);
-    if (seg.p1.camera.z <= CAMERA_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxy) continue;
-
-    const p1 = seg.p1.screen, p2 = seg.p2.screen;
-    // grass
-    ctx.fillStyle = css(seg.dark ? pal.grass1 : pal.grass0);
-    ctx.fillRect(0, p2.y, W, p1.y - p2.y + 1);
-    // rumble strips
-    const r1 = p1.w / 6.2, r2 = p2.w / 6.2;
-    poly(p1.x - p1.w - r1, p1.y, p1.x - p1.w, p1.y, p2.x - p2.w, p2.y, p2.x - p2.w - r2, p2.y, css(seg.dark ? pal.rumble1 : pal.rumble0));
-    poly(p1.x + p1.w + r1, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x + p2.w + r2, p2.y, css(seg.dark ? pal.rumble1 : pal.rumble0));
-    // road
-    poly(p1.x - p1.w, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x - p2.w, p2.y, css(seg.dark ? pal.road1 : pal.road0));
-    // lane markers
-    if (seg.dark) {
-      const l1 = p1.w / 26, l2 = p2.w / 26;
-      for (const laneOff of [-1/3, 1/3]) {
-        poly(p1.x + p1.w * laneOff - l1, p1.y, p1.x + p1.w * laneOff + l1, p1.y,
-             p2.x + p2.w * laneOff + l2, p2.y, p2.x + p2.w * laneOff - l2, p2.y, css(pal.lane, 0.85));
+    const idx = baseIdx + n;
+    if (idx >= segments.length) break;
+    const seg = segments[idx];
+    project(seg.p1, camX - xoff, camY, position);
+    project(seg.p2, camX - xoff - dxoff, camY, position);
+    xoff += dxoff; dxoff += seg.curve;
+    seg.fg = clamp(Math.pow(n / DRAW_DIST, 1.7) * 1.35, 0, 1);
+    seg.clip = maxY;   // hill-occlusion line: sprites below this are behind a rise
+    if (seg.p1.camera.z <= CAMERA_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxY) continue;
+    const p1 = seg.p1.screen, p2 = seg.p2.screen, fg = seg.fg;
+    const mc = k => mixc(pal[k + "C"], pal.fogC, fg);
+    ctx.fillStyle = mc(seg.dark ? "grass1" : "grass0");
+    ctx.fillRect(-30, p2.y, W + 60, p1.y - p2.y + 1);
+    const r1 = p1.w / 4.5, r2 = p2.w / 4.5;
+    poly(p1.x - p1.w - r1, p1.y, p1.x - p1.w, p1.y, p2.x - p2.w, p2.y, p2.x - p2.w - r2, p2.y, mc(seg.dark ? "rumble0" : "rumble1"));
+    poly(p1.x + p1.w + r1, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x + p2.w + r2, p2.y, mc(seg.dark ? "rumble0" : "rumble1"));
+    poly(p1.x - p1.w, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x - p2.w, p2.y, mc(seg.dark ? "road0" : "road1"));
+    if (!seg.dark && p1.w > 14) {
+      const lw1 = Math.max(1, p1.w / 26), lw2 = Math.max(0.5, p2.w / 26);
+      for (const f of [-0.34, 0.34]) {
+        poly(p1.x + p1.w * f - lw1, p1.y, p1.x + p1.w * f + lw1, p1.y, p2.x + p2.w * f + lw2, p2.y, p2.x + p2.w * f - lw2, p2.y, mc("lane"));
       }
     }
-    // fog
-    if (seg.fog < 0.98) {
-      ctx.fillStyle = css(pal.fog, 1 - seg.fog);
-      ctx.fillRect(0, p2.y, W, p1.y - p2.y + 1);
-    }
-    maxy = p2.y;
+    maxY = p2.y;
   }
 
-  /* sprites & cars, far to near — over ALL projected segments so
-     roadside trees don't flicker when a distant band is culled */
-  for (let i = projSegs.length - 1; i >= 0; i--) {
-    const seg = projSegs[i];
-    const p1 = seg.p1.screen, p2 = seg.p2.screen;
-    if (seg.p1.camera.z <= CAMERA_DEPTH * 2) continue;
-    const clipY = seg.clip;
-    for (const c of seg.cars) {
-      const pct = (((c.z % SEG_LEN) + SEG_LEN) % SEG_LEN) / SEG_LEN;
-      const sx = lerp(p1.x, p2.x, pct);
-      const sy = lerp(p1.y, p2.y, pct);
-      const sw = lerp(p1.w, p2.w, pct);
-      if (sy > clipY + 4 || sw <= 0) continue;
-      ctx.save();
-      ctx.beginPath(); ctx.rect(-20, -20, W + 40, clipY + 20); ctx.clip();
-      drawCarSprite(pal, sx + sw * c.offset, sy, sw, c, seg.fog);
-      ctx.restore();
-    }
+  /* scenery + traffic, far -> near */
+  for (let n = DRAW_DIST - 1; n >= 0; n--) {
+    const idx = baseIdx + n;
+    if (idx >= segments.length) break;
+    const seg = segments[idx];
+    const s1 = seg.p1.screen;
+    if (seg.fg >= 0.99 || s1.w <= 0) continue;
+    const needClip = Math.max(s1.y, seg.p2.screen.y) > seg.clip;
+    if (needClip) { ctx.save(); ctx.beginPath(); ctx.rect(-40, 0, W + 80, seg.clip); ctx.clip(); }
     for (const sp of seg.sprites) {
-      const sx = lerp(p1.x, p2.x, sp.frac) + lerp(p1.w, p2.w, sp.frac) * sp.offset;
-      const sy = lerp(p1.y, p2.y, sp.frac);
-      const sw = lerp(p1.w, p2.w, sp.frac);
-      if (sy > clipY + 4 || sw <= 0) continue;
-      ctx.save();
-      ctx.beginPath(); ctx.rect(-20, -20, W + 40, clipY + 20); ctx.clip();
-      drawTreeSprite(pal, sx, sy, sw, sp, seg.fog);
-      ctx.restore();
+      const sx = s1.x + s1.w * sp.offset;
+      const sh = s1.w * 0.5 * sp.scale;
+      const sw = sh * (sp.type === "pine" ? 0.42 : sp.type === "round" ? 0.62 : 0.8);
+      drawTreeSprite(sx, s1.y, sw, sh, sp, seg.fg, pal);
     }
+    for (const car of seg.cars) {
+      const pct = clamp((car.z - idx * SEG_LEN) / SEG_LEN, 0, 1);
+      const cw2 = lerp(s1.w, seg.p2.screen.w, pct);
+      const cx = lerp(s1.x, seg.p2.screen.x, pct) + cw2 * car.offset;
+      const cy = lerp(s1.y, seg.p2.screen.y, pct);
+      drawCarSprite(cx, cy, cw2 * 0.42, cw2 * 0.3, hexRGB(car.color), seg.fg, pal.fogC);
+    }
+    if (needClip) ctx.restore();
   }
 
-  /* player */
-  const steerLean = ((isDown("arrowleft","a")||touchSteer<0) ? -1 : 0) + ((isDown("arrowright","d")||touchSteer>0) ? 1 : 0);
-  const bounce = Math.sin(bumpPhase * 8) * shake * 4 + Math.sin(now * 0.004) * 1.2 * speedPct;
-  drawPlayerCar(W / 2, H - 46 * HK, clamp(HK, 0.85, 2), steerLean, bounce);
+  /* the player's car */
+  const steerLean = clamp(lastTotalSteer, -1, 1);
+  const bounce = Math.sin(bumpPhase * 9) * shake * 4 * HK + Math.sin(now * 0.02) * speedPct * 1.5 * HK;
+  const braking = (isDown("arrowdown", "s") || handbrake) && speed > 10;
+  drawPlayerCar(W / 2, H - 40 * HK, clamp(HK, 0.9, 2.2), steerLean, bounce, braking);
 
-  ctx.restore();
+  ctx.restore();   // drops the shake translate + impairment filter
 
-  /* hit flash */
-  if (hitFlash > 0.01) {
-    ctx.fillStyle = `rgba(255,120,80,${hitFlash * 0.18})`;
+  /* double vision — sample the frame once into a quarter-size buffer, blit it back
+     twice (full-res self-copies stall the render pipeline and tank the framerate) */
+  const ghostPx = C.ghost + 7 * fallBlend;
+  if (ghostPx > 0.5) {
+    const cw = canvas.width, ch = canvas.height;
+    const gw = Math.max(2, cw >> 2), gh = Math.max(2, ch >> 2);
+    if (!ghostBuf) ghostBuf = document.createElement("canvas");
+    if (ghostBuf.width !== gw || ghostBuf.height !== gh) { ghostBuf.width = gw; ghostBuf.height = gh; }
+    const gctx = ghostBuf.getContext("2d");
+    gctx.drawImage(canvas, 0, 0, cw, ch, 0, 0, gw, gh);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = clamp(0.16 + 0.14 * fallBlend, 0, 0.4);
+    const o = ghostPx * DPR * (1 + 0.3 * Math.sin(impClock * 2.2));
+    ctx.drawImage(ghostBuf, o, o * 0.25, cw, ch);
+    ctx.drawImage(ghostBuf, -o, -o * 0.25, cw, ch);
+    ctx.restore();
+  }
+
+  /* THC green wash */
+  if (C.green > 0) {
+    ctx.fillStyle = `rgba(96,178,74,${(0.055 * C.green).toFixed(3)})`;
     ctx.fillRect(0, 0, W, H);
   }
-  /* vignette */
-  const vg = ctx.createRadialGradient(W/2, H/2, H*0.45, W/2, H/2, H*0.95);
+
+  /* K-hole geometry crawl during a drop */
+  if (fallBlend > 0.05) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(190,150,255,${(0.22 * fallBlend).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const r = (0.16 + i * 0.13) * H * (1 + 0.08 * Math.sin(impClock * 3 + i));
+      ctx.beginPath();
+      for (let a = 0; a <= 3; a++) {
+        const ang = impClock * (0.6 + i * 0.3) + a * Math.PI * 2 / 3;
+        const px = W / 2 + Math.cos(ang) * r, py = H / 2 + Math.sin(ang) * r;
+        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /* crash flash */
+  if (hitFlash > 0) {
+    ctx.fillStyle = `rgba(255,64,44,${(hitFlash * 0.28).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  /* vignette — tunnel vision tightens under influence */
+  const tv = clamp(C.tunnel + 0.4 * fallBlend, 0, 0.8);
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * (0.45 - 0.33 * tv), W / 2, H / 2, H * (0.95 - 0.2 * tv));
   vg.addColorStop(0, "rgba(0,0,0,0)");
-  vg.addColorStop(1, "rgba(0,0,0,0.42)");
+  vg.addColorStop(1, `rgba(0,0,0,${(0.42 + 0.35 * tv).toFixed(2)})`);
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, W, H);
 
-  /* pause dim layer (the menu itself is a DOM overlay) */
+  /* fentanyl: eyelids closing during a microsleep */
+  if (lidClose > 0.01) {
+    const lh = lidClose * H * 0.55;
+    ctx.fillStyle = "#050309";
+    ctx.fillRect(0, 0, W, lh);
+    ctx.fillRect(0, H - lh, W, lh);
+    ctx.fillStyle = "rgba(255,255,255,0.07)";
+    ctx.fillRect(0, lh - 2, W, 2);
+    ctx.fillRect(0, H - lh, W, 2);
+  }
+
   if (paused) {
     ctx.fillStyle = "rgba(5,3,10,0.35)";
     ctx.fillRect(0, 0, W, H);
   }
 
-  /* HUD */
+  /* ---------------- HUD (separate sharp overlay canvas — never filtered) ---------------- */
+  {
+  const ctx = hctx;               // block-shadowed: every HUD draw below lands on the overlay
+  ctx.clearRect(0, 0, W, H);
   const uiK = clamp(HK, 0.9, 1.5);
-  const kmh = speed / 100;
-  const shown = unitsImperial ? Math.round(kmh * 0.621371) : Math.round(kmh);
-  const unitLabel = unitsImperial ? "mph" : "km/h";
-  const dist = unitsImperial
-    ? (distUnits / 100000 * 0.621371).toFixed(1) + " mi driven"
-    : (distUnits / 100000).toFixed(1) + " km driven";
+  const distKm = distUnits / (UPM_KMH * 3600);   // world units -> km (180,000 u = 1 km)
+  const dist = unitsImperial ? (distKm * 0.621371).toFixed(1) + " mi" : distKm.toFixed(1) + " km";
+  const mins = Math.floor((performance.now() - startClock) / 60000);
+  const secs = Math.floor((performance.now() - startClock) / 1000) % 60;
   ctx.textAlign = "left";
-  ctx.fillStyle = "rgba(255,255,255,0.75)";
-  ctx.font = `600 ${Math.round(15*uiK)}px system-ui, sans-serif`;
-  ctx.fillText(dist, 22, 32);
-  const mins = Math.floor((now - startClock) / 60000);
-  ctx.fillText(`${mins} min of driving`, 22, 54);
-  ctx.textAlign = "right";
-  ctx.font = `500 ${Math.round(13*uiK)}px system-ui, sans-serif`;
-  const unitW = ctx.measureText(unitLabel).width;
-  ctx.font = `700 ${Math.round(34*uiK)}px system-ui, sans-serif`;
   ctx.fillStyle = "rgba(255,255,255,0.85)";
-  ctx.fillText(shown, W - 22 - unitW - 8, H - 30);
-  ctx.font = `500 ${Math.round(13*uiK)}px system-ui, sans-serif`;
+  ctx.font = `600 ${Math.round(15 * uiK)}px system-ui, sans-serif`;
+  ctx.fillText(dist, 18, 30);
+  ctx.font = `500 ${Math.round(12 * uiK)}px system-ui, sans-serif`;
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.fillText(`${mins}:${String(secs).padStart(2, "0")} driven`, 18, 50);
+
+  /* speedometer — an impaired driver can't trust it; it lies */
+  const kmhTrue = speed / UPM_KMH;   // world u/s -> km/h (top speed 240)
+  const shownKmh = C.lie > 0 ? Math.max(0, kmhTrue * (1 + snoise(impClock * 0.9) * C.lie)) : kmhTrue;
+  const shown = unitsImperial ? Math.round(shownKmh * 0.621371) : Math.round(shownKmh);
+  const unitLabel = unitsImperial ? "mph" : "km/h";
+  ctx.textAlign = "right";
+  ctx.font = `700 ${Math.round(42 * uiK)}px system-ui, sans-serif`;
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.fillText(shown, W - 60 * uiK, H - 34 * uiK);
+  ctx.font = `500 ${Math.round(13 * uiK)}px system-ui, sans-serif`;
   ctx.fillStyle = "rgba(255,255,255,0.5)";
-  ctx.fillText(unitLabel, W - 22, H - 30);
+  ctx.fillText(unitLabel, W - 60 * uiK, H - 16 * uiK);
+
+  /* current driver-state badge */
+  ctx.textAlign = "left";
+  ctx.beginPath();
+  ctx.fillStyle = C.col;
+  ctx.arc(24, 76, 5 * uiK, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = `600 ${Math.round(13 * uiK)}px system-ui, sans-serif`;
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  ctx.fillText(C.label, 36, 80);
+
   if (handbrake) {
-    ctx.fillStyle = "rgba(255,138,76,0.9)";
-    ctx.font = `600 ${Math.round(13*uiK)}px system-ui, sans-serif`;
-    ctx.fillText("● handbrake", W - 22, H - 74);
+    ctx.textAlign = "center";
+    ctx.font = `700 ${Math.round(13 * uiK)}px system-ui, sans-serif`;
+    ctx.fillStyle = "rgba(255,120,90,0.9)";
+    ctx.fillText("HANDBRAKE — press SPACE to release", W / 2, H - 14 * uiK);
   }
+
+  /* state-change banner */
+  if (bannerT > 0 && bannerText) {
+    const lines = bannerText.split("\n");
+    const a = clamp(bannerT, 0, 1);
+    const lh2 = 24 * uiK;
+    ctx.textAlign = "center";
+    ctx.font = `600 ${Math.round(15 * uiK)}px system-ui, sans-serif`;
+    let bw = 0;
+    for (const L of lines) bw = Math.max(bw, ctx.measureText(L).width);
+    ctx.fillStyle = `rgba(10,8,18,${(0.66 * a).toFixed(2)})`;
+    roundRect(W / 2 - bw / 2 - 18, H * 0.12, bw + 36, lines.length * lh2 + 16, 10, hctx);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,235,210,${(0.92 * a).toFixed(2)})`;
+    lines.forEach((L, i) => ctx.fillText(L, W / 2, H * 0.12 + lh2 * (i + 0.85)));
+  }
+
+  /* controls hint, fades after a while */
   if (hintAlpha > 0.01) {
     ctx.textAlign = "center";
-    ctx.font = `400 ${Math.round(14*uiK)}px system-ui, sans-serif`;
-    ctx.fillStyle = `rgba(255,255,255,${hintAlpha * 0.8})`;
-    ctx.fillText("← → steer   ·   ↑ gas   ·   ↓ brake   ·   SPACE handbrake   ·   M music   ·   H horn   ·   F fullscreen   ·   Esc pause", W / 2, H - 18);
+    ctx.font = `500 ${Math.round(12.5 * uiK)}px system-ui, sans-serif`;
+    ctx.fillStyle = `rgba(255,255,255,${(0.55 * hintAlpha).toFixed(2)})`;
+    ctx.fillText("← → steer · ↑ gas · ↓ brake · SPACE handbrake · 1–7 driver state · M music · H horn · F fullscreen · Esc pause", W / 2, H - 14);
   }
-  if (!AC) {
-    ctx.textAlign = "center";
-    ctx.font = `400 ${Math.round(13*uiK)}px system-ui, sans-serif`;
-    ctx.fillStyle = "rgba(255,255,255,0.4)";
-    ctx.fillText("press any key for sound", W / 2, 26);
   }
 }
 
-/* ---------------- pause & settings ---------------- */
-const pauseMenu = document.getElementById("pauseMenu");
-const pauseBtn = document.getElementById("pauseBtn");
-const timeSel = document.getElementById("timeSel");
-const musicChk = document.getElementById("musicChk");
-const volRange = document.getElementById("volRange");
-const unitBtn = document.getElementById("unitBtn");
-const resumeBtn = document.getElementById("resumeBtn");
+/* ---------------- pause + menu wiring ---------------- */
+const pauseMenuEl = document.getElementById("pauseMenu");
+const pauseBtnEl = document.getElementById("pauseBtn");
 
-function togglePause() {
-  paused = !paused;
-  pauseMenu.classList.toggle("open", paused);
-  pauseBtn.textContent = paused ? "▶" : "⏸";
-  touchSteer = 0; touchGas = false;   // drop held touches so the car doesn't drift on resume
-  pointers.clear();
-  if (paused) {
-    musicChk.checked = musicOn;
-    if (AC) AC.suspend().catch(() => {});   // freeze + silence everything
-  } else if (AC) {
-    AC.resume().catch(() => {});
-  }
+function togglePause(force) {
+  paused = force !== undefined ? force : !paused;
+  pauseMenuEl.style.display = paused ? "flex" : "none";
+  pauseBtnEl.style.display = paused ? "none" : "block";
+  if (paused) setScreech(0);
 }
-pauseBtn.addEventListener("click", () => { initAudio(); togglePause(); });
-resumeBtn.addEventListener("click", togglePause);
-timeSel.addEventListener("change", () => { timeOfDay = parseInt(timeSel.value, 10); });
-musicChk.addEventListener("change", () => {
-  if (musicChk.checked !== musicOn) toggleMusic();
+
+pauseBtnEl.addEventListener("click", () => togglePause(true));
+document.getElementById("resumeBtn").addEventListener("click", () => togglePause(false));
+
+document.getElementById("condSel").addEventListener("change", e => setCondition(e.target.value));
+document.getElementById("timeSel").addEventListener("change", e => {
+  timeOfDay = parseInt(e.target.value, 10);
 });
-volRange.addEventListener("input", () => {
-  volumeLevel = volRange.value / 100;
+document.getElementById("unitBtn").addEventListener("click", e => {
+  unitsImperial = !unitsImperial;
+  e.target.textContent = unitsImperial ? "mph" : "km/h";
+});
+document.getElementById("musicChk").addEventListener("change", e => {
+  if (e.target.checked !== musicOn) toggleMusic();
+});
+document.getElementById("volRange").addEventListener("input", e => {
+  volumeLevel = e.target.value / 100;
   applyVolume();
 });
-unitBtn.addEventListener("click", () => {
-  unitsImperial = !unitsImperial;
-  unitBtn.textContent = unitsImperial ? "mph" : "km/h";
-});
-// close the menu when clicking the dimmed area around the panel
-pauseMenu.addEventListener("click", e => { if (e.target === pauseMenu) togglePause(); });
 
 /* ---------------- main loop ---------------- */
-let last = performance.now();
+let lastT = performance.now();
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
+  requestAnimationFrame(frame);
+  let dt = (now - lastT) / 1000;
+  lastT = now;
+  dt = clamp(dt, 0, 0.05);          // tab-switch guard
   if (!paused) update(dt);
   render(now);
-  requestAnimationFrame(frame);
 }
-attachCars: {
-  for (const c of cars) {
-    const idx = segIndexOf(c.z);
-    extendTrack(idx + 5);
-    segments[idx].cars.push(c);
-    c.segIdx = idx;
-    c.wasAhead = true;
-  }
-}
+
+/* boot */
+document.getElementById("condDesc").textContent = CONDS[condKey].desc;
 requestAnimationFrame(frame);
 </script>
 </body>
