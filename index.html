@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Endless Road — v5</title>
+<title>Endless reckless driving</title>
 <style>
   html, body { margin:0; height:100%; background:#05030a; overflow:hidden; }
   canvas { display:block; width:100vw; height:100vh; }
@@ -59,10 +59,34 @@
     background:rgba(224,90,90,0.12); border:1px solid rgba(224,90,90,0.35);
     font-size:11.5px; line-height:1.5; color:#f0c9c0;
   }
+
+  /* ---- title card — fades away when the drive begins ---- */
+  #titleCard {
+    position: fixed; inset: 0; z-index: 4; pointer-events: none;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(ellipse at 50% 45%, rgba(8,10,18,0) 32%, rgba(8,10,18,0.55) 100%);
+    transition: opacity 1.4s ease;
+  }
+  #titleCard.gone { opacity: 0; }
+  #titleCard h1 {
+    margin: 0; font-family: Georgia, "Times New Roman", serif; font-weight: 600;
+    font-size: clamp(34px, 6vw, 72px); letter-spacing: 0.06em; color: #f3ede2;
+    text-shadow: 0 2px 18px rgba(0,0,0,0.85), 0 0 46px rgba(214,120,60,0.35);
+  }
+  #titleCard .tcSub {
+    margin: 12px 0 0; color: #d8cfc2; letter-spacing: 0.14em; text-transform: uppercase;
+    font-size: clamp(12px, 1.6vw, 17px);
+  }
+  #titleCard .tcHint { display: block; margin-top: 28px; color: #b9b2a6; font-size: 13px; letter-spacing: 0.08em; }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="titleCard"><div>
+  <h1>Endless reckless driving</h1>
+  <p class="tcSub">the road goes on &mdash; until you stop it</p>
+  <span class="tcHint">hold ↑ / W to roll · ← → steer · Esc pauses</span>
+</div></div>
 <button id="pauseBtn" title="Pause (Esc)">⏸</button>
 <div id="pauseMenu">
   <div class="panel">
@@ -123,7 +147,10 @@
 <script>
 "use strict";
 /* ============================================================
-   ENDLESS ROAD v5 — a chill pseudo-3D endless driver
+   ENDLESS RECKLESS DRIVING — a pseudo-3D endless driver.
+   An awareness sim: impaired driving through towns and
+   countryside, where pedestrians can be the last people
+   you ever see.
    Controls:  ← → or A/D steer · ↑/W gas · ↓/S brake
               SPACE/B handbrake (stay parked wherever you like)
               M music · H horn · F fullscreen · Esc/P pause
@@ -325,7 +352,7 @@ function addSegment(curve, y) {
     index: n,
     p1: { world:{x:0, y:lastY(),   z:n*SEG_LEN },     camera:{}, screen:{} },
     p2: { world:{x:0, y:y,         z:(n+1)*SEG_LEN }, camera:{}, screen:{} },
-    curve, sprites: [], cars: [],
+    curve, sprites: [], cars: [], peds: [],
     dark: Math.floor(n / RUMBLE) % 2 === 1,
     clip: 0, fog: 1,
   });
@@ -357,9 +384,55 @@ function scatterScenery(from, to) {
     }
   }
 }
+/* town districts: sidewalks, street lamps, crosswalks and low roadside
+   frontages — gas stations, motels and shop-houses. No towers: this is
+   country-town main street, and a few lone trees survive between them. */
+const WALL_COLORS = [[122,110,102],[96,102,116],[140,120,98],[86,92,104],[150,138,120],[108,96,110]];
+const GAS_ACCENTS = [[196,62,52],[56,112,182],[72,150,92]];
+let pedStockReady = false;         // peds exist only after boot; districts stock from then on
+function scatterTown(from, to) {
+  for (let i = from; i < to && i < segments.length; i++) {
+    const seg = segments[i];
+    seg.urban = true;
+    if (i % 16 === 4) seg.cross = true;                       // painted crosswalk bands
+    if (i % 9 === 0) {                                        // street lamps alternate sides
+      const side = (Math.floor(i / 9) % 2 === 0) ? -1 : 1;
+      seg.sprites.push({ type:"lamp", side, frac:0, offset: side * 1.24, scale: 0.55, hue: rng() });
+    }
+    for (const side of [-1, 1]) {                             // roadside frontages — low, human scale
+      if (rng() < 0.62) {
+        const r = rng();
+        const wallIdx = Math.floor(rng() * WALL_COLORS.length);
+        const seed = Math.floor(rng() * 1e6);
+        if (r < 0.13) {                                       // gas station: flat canopy over the pumps
+          seg.sprites.push({ type:"gas", side, frac:rng(), offset: side*(2.05+rng()*1.1),
+            scale:0.62+rng()*0.14, heightF:0.42+rng()*0.08, cols:1, rows:1, wallIdx, seed, hue:rng() });
+        } else if (r < 0.45) {                                // motel: long single-storey wing, doors in a row
+          seg.sprites.push({ type:"bldgM", side, frac:rng(), offset: side*(1.8+rng()*1.3),
+            scale:0.5+rng()*0.16, heightF:0.5+rng()*0.14, cols:5, rows:1, wallIdx, seed, hue:rng() });
+        } else {                                              // shop-house: one or two storeys over the pavement
+          const two = r < 0.75;
+          seg.sprites.push({ type: two?"bldgM":"bldgL", side, frac:rng(),
+            offset: side*(1.75+rng()*1.5), scale: two?0.34+rng()*0.1:0.26+rng()*0.08,
+            heightF: two?0.95+rng()*0.35:0.62+rng()*0.2, cols: two?3:2, rows: two?2:1, wallIdx, seed, hue:rng() });
+        }
+      }
+    }
+    if (rng() < 0.07) {                                       // the occasional lone tree
+      const side = rng() < 0.5 ? -1 : 1;
+      seg.sprites.push({ type:"round", side, frac: rng(), offset: side * (3.6 + rng() * 1.6), scale: 1 + rng() * 0.7, hue: rng() });
+    }
+  }
+  stockTown(from, to);                                        // foot traffic in every district
+}
 const pick = arr => arr[Math.floor(rng() * arr.length)];
+let lastChunkUrban = false;                                  // keeps towns discrete — no endless sprawl
 function genChunk() {
   const from = segments.length;
+  /* town stretches sit between countryside; a town almost never runs
+     straight into another one — roadside towns stay roadside towns */
+  const urban = lastChunkUrban ? rng() < 0.35 : rng() < 0.45;
+  lastChunkUrban = urban;
   const r = rng();
   if (r < 0.22)      addRoad(25, 25 + Math.floor(rng()*50), 25, 0, 0);                                  // straight
   else if (r < 0.45) addRoad(50, 50, 50, pick([-2,-4,2,4]), 0);                                         // gentle curve
@@ -369,7 +442,8 @@ function genChunk() {
   else if (r < 0.92) { const c = pick([-4,4]);                                                           // s-curves
     addRoad(40, 40, 40, c, 0); addRoad(40, 40, 40, -c, 0); }
   else               addRoad(30, 60, 30, 0, 60);                                                         // big hill crest
-  scatterScenery(from, segments.length);
+  if (urban) scatterTown(from, segments.length);
+  else       scatterScenery(from, segments.length);
 }
 function extendTrack(toIndex) { while (segments.length < toIndex) genChunk(); }
 extendTrack(3000);
@@ -407,6 +481,201 @@ function recycleCar(c) {
   c.wobble = rng() * Math.PI * 2;
   c.touchCd = 0;
   c.wasAhead = true;
+}
+
+/* ---------------- pedestrians (town life) ---------------- */
+/* Lone adults, elderly walkers and parents with small children stroll the
+   sidewalks of town districts — and some step off the curb. They are the
+   reason this game exists: at speed, any of them can be the last person
+   you ever see. A strike launches, tumbles and leaves them on the road;
+   the run never lets you forget it. */
+const SKIN_TONES = [[236,196,168],[214,160,120],[170,116,78],[110,74,48]];
+const SHIRT_COLORS = ["#c05a4a","#4a6fc0","#c0a84a","#5aa06a","#8a5fc0","#d07840","#708090","#b04a78","#4aa8a0"];
+const PANTS_COLORS = ["#2e3240","#3a3a44","#4a4038","#26303e"];
+const HAIR_COLORS  = ["#2a2018","#4a3626","#6a5638","#8a8a92","#c8c8cc","#1a1410"];
+const PED_COUNT = 22;
+const peds = [];
+let slowT = 0;                       // brief slow-motion beat after a strike
+let struck = 0;                      // people struck this run
+function randOf(arr) { return arr[Math.floor(rng() * arr.length)]; }
+function makePed(startZ, side, off) {
+  const kind = pick(["adult","adult","elder","family"]);
+  return {
+    z: startZ, off, baseSide: side, kind,
+    state: "walk",                   // walk -> hit (airborne) -> down
+    speed: MAX_SPEED * (kind === "elder" ? 0.0028 : 0.0042 + rng() * 0.0022),
+    phase: rng() * Math.PI * 2,
+    offTarget: off, retarget: 1 + rng() * 4,
+    lift: 0, vl: 0, vz: 0, rot: 0, vr: 0, hitT: 0, landed: false, blood: 0, lieDir: 1,
+    skin: randOf(SKIN_TONES), shirt: randOf(SHIRT_COLORS), pants: randOf(PANTS_COLORS),
+    childShirt: randOf(SHIRT_COLORS),
+    hair: kind === "elder" ? "#d8d8dc" : randOf(HAIR_COLORS),
+    cane: kind === "elder",
+    segIdx: -1,
+  };
+}
+/* find a sidewalk spot in a town district ahead of the player */
+function placePed(p) {
+  for (let tries = 0; tries < 30; tries++) {
+    const z = position + PLAYER_Z + DRAW_DIST * SEG_LEN * (0.25 + rng() * 0.75);
+    const idx = segIndexOf(z);
+    if (!segments[idx] || !segments[idx].urban) continue;
+    const side = rng() < 0.5 ? -1 : 1;
+    p.z = z; p.baseSide = side;
+    p.off = side * (1.06 + rng() * 0.22);
+    p.offTarget = p.off; p.retarget = 1 + rng() * 4;
+    return true;
+  }
+  return false;
+}
+/* put a ped at an absolute sidewalk spot in a segment range, bucketed for drawing */
+function placePedIn(p, loIdx, hiIdx) {
+  const idx = loIdx + Math.floor(rng() * Math.max(1, hiIdx - loIdx));
+  const z = idx * SEG_LEN + rng() * SEG_LEN;
+  const side = rng() < 0.5 ? -1 : 1;
+  p.z = z; p.baseSide = side;
+  p.off = side * (1.06 + rng() * 0.22);
+  p.offTarget = p.off; p.retarget = 1 + rng() * 4;
+  removePedFromBucket(p);
+  const si = segIndexOf(z);
+  if (segments[si]) { segments[si].peds.push(p); p.segIdx = si; }
+}
+/* foot traffic in every town: when a district is generated, pull a couple
+   of strollers who are still far away and walk them into the new town */
+function stockTown(from, to) {
+  if (!pedStockReady) return;
+  const reachIdx = Math.floor((position + PLAYER_Z + DRAW_DIST * SEG_LEN - 600) / SEG_LEN);
+  const hi = Math.min(to, reachIdx);
+  if (hi - from < 6) return;                                 // district beyond reach — skip
+  let placed = 0;
+  for (const p of peds) {
+    if (placed >= 2) break;
+    if (p.state !== "walk") continue;
+    if (p.segIdx >= from && p.segIdx < to) continue;         // already here
+    if (Math.abs(p.z - from * SEG_LEN) < 30000) continue;    // only strangers well away
+    placePedIn(p, from, hi);
+    placed++;
+  }
+}
+/* seed the peds spread over every town district inside the initial view
+   window, so no town starts out empty */
+function seedPeds() {
+  const lim = Math.min(segments.length, DRAW_DIST);         // recycling keeps peds within this many segments
+  const ranges = [];
+  let i = 0;
+  while (i < lim) {
+    if (segments[i] && segments[i].urban) {
+      let j = i;
+      while (j < lim && segments[j].urban) j++;
+      if (j - i >= 5) ranges.push([i, j]);
+      i = j;
+    } else i++;
+  }
+  if (!ranges.length) ranges.push([3, 18]);
+  for (let k = 0; k < PED_COUNT; k++) {
+    const p = makePed(0, 1, 1.1);
+    const [a, b] = ranges[k % ranges.length];
+    placePedIn(p, a, b);
+    peds.push(p);
+  }
+}
+function removePedFromBucket(p) {
+  if (p.segIdx >= 0 && segments[p.segIdx]) {
+    const l = segments[p.segIdx].peds, i = l.indexOf(p);
+    if (i >= 0) l.splice(i, 1);
+  }
+  p.segIdx = -1;
+}
+function recyclePed(p) {
+  removePedFromBucket(p);
+  let ok = false;
+  for (let tries = 0; tries < 6 && !ok; tries++) ok = placePed(p);
+  if (!ok) p.z = position - 3000;  // no town nearby — wait behind you
+}
+/* the strike — mass vs. body: launched, tumbling, then still */
+function hitPed(p) {
+  const power = clamp(speed / MAX_SPEED, 0.1, 1);
+  p.state = "hit"; p.hitT = 0; p.landed = false; p.blood = 0;
+  p.vl = 1500 + speed * 0.30;                      // vertical launch
+  p.vz = speed * 0.55 + 300;                       // carried along the road
+  p.vr = (rng() < 0.5 ? -1 : 1) * (4 + power * 9); // tumble
+  p.lieDir = rng() < 0.5 ? -1 : 1;
+  struck++;
+  slowT = 1;                                       // the world holds its breath
+  hitFlash = 1; shake = 1.4;
+  thudSound(1);
+  bannerText = p.kind === "elder"
+    ? "You struck an elderly pedestrian.\nNo warning came in time. Nothing comes in time now."
+    : p.kind === "family"
+    ? "A parent and a child were right there.\nOne instant, two lives — the rest is aftermath."
+    : "You struck a pedestrian.\nThey had a whole life. That was all it took.";
+  bannerT = 6;
+}
+let pedPrevFrontZ = null;
+function updatePeds(dt) {
+  const frontZ = position + PLAYER_Z;
+  // previous frame's front edge: lets us catch peds the car crossed this frame
+  const prevFrontZ = (pedPrevFrontZ === null || frontZ < pedPrevFrontZ - 2000) ? frontZ : pedPrevFrontZ;
+  for (const p of peds) {
+    p.phase += dt * (3 + p.speed * 0.004);
+    if (p.state === "walk") {
+      p.z += dt * p.speed;
+      p.retarget -= dt;
+      if (p.retarget <= 0) {
+        p.retarget = 2 + rng() * 5;
+        /* most stay on their sidewalk; families cross more often —
+           which is exactly how it happens in real life */
+        const crossChance = p.kind === "family" ? 0.5 : p.kind === "adult" ? 0.25 : 0.12;
+        if (rng() < crossChance) p.offTarget = -p.baseSide * rng() * 0.55;  // off the curb, into the road
+        else p.offTarget = p.baseSide * (0.95 + rng() * 0.4);
+      }
+      const step = dt * (1.2 + p.speed * 0.003);
+      p.off += clamp(p.offTarget - p.off, -step, step);
+      const rel = p.z - frontZ;
+      if (rel > DRAW_DIST * SEG_LEN || rel < -PLAYER_Z - 2500) { recyclePed(p); continue; }
+      const idx = segIndexOf(p.z);
+      if (idx !== p.segIdx) {
+        removePedFromBucket(p);
+        if (segments[idx]) { segments[idx].peds.push(p); p.segIdx = idx; }
+      }
+      /* the strike zone — close enough that only real contact counts */
+      const gap = p.z - frontZ, pGap = p.z - prevFrontZ;
+      const lo = Math.min(gap, pGap), hi = Math.max(gap, pGap);
+      if (lo <= 170 && hi >= -170 && Math.abs(p.off - playerX) < 0.26 && speed > MAX_SPEED * 0.02) {
+        hitPed(p);
+      }
+    } else {
+      /* airborne, tumbling, sliding to a stop */
+      p.hitT += dt;
+      p.vl -= 5200 * dt;                           // gravity (world units)
+      p.lift += p.vl * dt;
+      if (!p.landed) p.rot += p.vr * dt;           // tumbling stops once it hits the ground
+      p.z += p.vz * dt;
+      p.vz *= Math.max(0, 1 - dt * 1.6);
+      if (p.lift <= 0) {
+        p.lift = 0;
+        if (!p.landed) {
+          p.landed = true;
+          p.vl = 0;
+          p.vr *= 0.4;
+          shake = Math.max(shake, 0.9);
+          thudSound(0.9);                          // the body hits the ground
+        }
+        const lie = p.lieDir * Math.PI / 2;
+        let rd = lie - p.rot;                                  // shortest way round
+        rd -= Math.round(rd / (Math.PI * 2)) * Math.PI * 2;
+        p.rot += rd * Math.min(1, dt * 8);                     // settle prone
+        if (Math.abs(rd) < 0.06) { p.state = "down"; p.rot = lie; }
+      }
+      if (p.state === "down") {
+        p.blood = Math.min(1, p.blood + dt * 0.35);   // it spreads, slowly, quietly
+        p.z += p.vz * dt; p.vz *= Math.max(0, 1 - dt * 2);
+      }
+      const rel = p.z - frontZ;
+      if (rel < -PLAYER_Z - 3500 || rel > DRAW_DIST * SEG_LEN) recyclePed(p);
+    }
+  }
+  pedPrevFrontZ = frontZ;
 }
 
 /* ---------------- input ---------------- */
@@ -659,6 +928,8 @@ function update(dt) {
   const C = cond();
   const dtReal = dt;
   impT += dt;
+  /* the world slows for a heartbeat after you strike someone */
+  if (slowT > 0) { slowT = Math.max(0, slowT - dtReal * 0.9); dt *= 1 - 0.62 * Math.min(1, slowT * 1.6); }
 
   /* --- ketamine: K-hole "drops" — sudden loss of motor control, time and vision --- */
   if (C.episodes) {
@@ -776,6 +1047,8 @@ function update(dt) {
     }
   }
 
+  updatePeds(dt);
+
   /* roadside collisions: trees punish deep off-roading (bushes just rustle) */
   if (Math.abs(playerX) > 0.95 && speed > OFFROAD_LIMIT * 0.6) {
     const sIdx = segIndexOf(frontZ);
@@ -871,6 +1144,168 @@ function drawCarSprite(x, yB, w, h, col, fg, fogC) {
   ctx.fillStyle = "#14141a";                                 // wheels
   ctx.fillRect(x - w * 0.54, yB - h * 0.13, w * 0.13, h * 0.13);
   ctx.fillRect(x + w * 0.41, yB - h * 0.13, w * 0.13, h * 0.13);
+}
+
+/* ---------------- town sprites: buildings & street lamps ---------------- */
+let lampGlow = null;                        // cached radial-glow sprite (built once)
+/* deterministic window hash — same building, same lit windows every frame */
+function winHash(seed, r, c) { const x = Math.sin(seed * 91.7 + r * 12.9898 + c * 78.233) * 43758.5453; return x - Math.floor(x); }
+function drawBuilding(x, yB, w, h, sp, fg, pal, nightF) {
+  if (w < 2 || h < 2) return;
+  if (sp.type === "gas") {
+    /* gas station: flat canopy slab on two slim posts, brand stripe,
+       a warm pool of light under it after dark */
+    const chh = Math.max(2, h * 0.34);
+    const topY = yB - h;
+    ctx.fillStyle = rgbs(mixRGB([158,158,164], pal.fogC, fg * 0.8));
+    ctx.fillRect(x - w * 0.36, topY + chh, Math.max(1, w * 0.05), h - chh);
+    ctx.fillRect(x + w * 0.31, topY + chh, Math.max(1, w * 0.05), h - chh);
+    ctx.fillStyle = rgbs(mixRGB([226,226,228], pal.fogC, fg * 0.8));
+    ctx.fillRect(x - w / 2, topY, w, chh);                     // canopy slab
+    ctx.fillStyle = rgbs(mixRGB(GAS_ACCENTS[sp.wallIdx % GAS_ACCENTS.length], pal.fogC, fg * 0.7));
+    ctx.fillRect(x - w / 2, topY + chh * 0.6, w, chh * 0.32);  // brand stripe
+    if (nightF > 0.25) {
+      ctx.fillStyle = `rgba(255,220,150,${(0.16 * nightF).toFixed(2)})`;
+      ctx.fillRect(x - w * 0.34, yB - h * 0.45, w * 0.68, h * 0.45);
+    }
+    return;
+  }
+  const wall = mixRGB(WALL_COLORS[sp.wallIdx], pal.fogC, fg * 0.8);
+  ctx.fillStyle = rgbs(wall);
+  ctx.fillRect(x - w / 2, yB - h, w, h);
+  ctx.fillStyle = rgbs(shade(wall, 0.8));                  // roof lip
+  ctx.fillRect(x - w * 0.54, yB - h - Math.max(1.5, h * 0.025), w * 1.08, Math.max(1.5, h * 0.025) + 1);
+  if (h < 30) return;                        // distance LOD: far facades stay flat silhouettes
+  /* windows — glass by day, warmly lit at night */
+  const cols = sp.cols, rows = sp.rows;
+  const ww = w * 0.62 / cols, wh = h * 0.7 / rows;
+  const gx = (w * 0.62 - cols * ww) / Math.max(1, cols - 1);
+  const gy = (h * 0.78 - rows * wh) / Math.max(1, rows - 1);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const wx = x - w * 0.31 + c * (ww + gx), wy = yB - h * 0.88 + r * (wh + gy);
+    if (nightF > 0.25 && winHash(sp.seed, r, c) < 0.45) {
+      ctx.fillStyle = `rgba(255,206,128,${(0.85 * nightF).toFixed(2)})`;
+    } else {
+      ctx.fillStyle = css(mixRGB([42,54,76], pal.fogC, fg * 0.5), 0.9);
+    }
+    ctx.fillRect(wx, wy, ww, wh);
+  }
+}
+function drawStreetLamp(x, yB, w, sp, fg, pal, nightF) {
+  if (w < 1) return;
+  const h = w * 5.2;                                       // tall slim pole
+  const metal = mixRGB([70,74,84], pal.fogC, fg * 0.8);
+  ctx.fillStyle = rgbs(metal);
+  ctx.fillRect(x - w * 0.09, yB - h, Math.max(1, w * 0.18), h);
+  const dir = sp.side > 0 ? -1 : 1;                       // arm reaches toward the road
+  ctx.fillRect(Math.min(x, x + dir * w * 0.7), yB - h, Math.abs(w * 0.7) + w * 0.18, Math.max(1, w * 0.16));
+  const lx = x + dir * w * 0.62, ly = yB - h;
+  if (nightF > 0.15) {
+    /* cached glow sprite — a fresh radial gradient per lamp per frame is
+       one of the priciest things a town can do to the render pipeline */
+    if (!lampGlow) {
+      lampGlow = document.createElement("canvas");
+      lampGlow.width = lampGlow.height = 64;
+      const gg = lampGlow.getContext("2d");
+      const grad = gg.createRadialGradient(32, 32, 1, 32, 32, 32);
+      grad.addColorStop(0, "rgba(255,214,140,0.9)");
+      grad.addColorStop(1, "rgba(255,214,140,0)");
+      gg.fillStyle = grad; gg.fillRect(0, 0, 64, 64);
+    }
+    ctx.globalAlpha = clamp(0.42 * nightF, 0, 1);
+    ctx.drawImage(lampGlow, lx - w * 6, ly - w * 6, w * 12, w * 12);
+    ctx.globalAlpha = 1;
+  }
+  ctx.fillStyle = nightF > 0.15 ? `rgba(255,226,160,${(0.5 + 0.5 * nightF).toFixed(2)})` : "#cfd2da";
+  ctx.beginPath(); ctx.ellipse(lx, ly, w * 0.32, w * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+}
+
+/* ---------------- pedestrians: drawn figures ---------------- */
+/* one upright person, seen from behind; feet at (x, yB), total height ph */
+function drawPersonFigure(x, yB, ph, p, fg, pal, opts) {
+  const o = opts || {};
+  const air = o.airborne ? ph * 0.42 : 0;                 // legs tucked mid-flight
+  const walk = o.walk === false ? 0 : Math.sin(p.phase * 2.2);
+  const skin = mixRGB(p.skin, pal.fogC, fg * 0.6);
+  const shirt = mixRGB(hexRGB(p.shirt), pal.fogC, fg * 0.65);
+  const pants = mixRGB(hexRGB(p.pants), pal.fogC, fg * 0.65);
+  const headR = ph * 0.115;
+  const hipY = yB - air - ph * 0.52;
+  /* legs */
+  ctx.fillStyle = rgbs(pants);
+  if (air > 0) {
+    ctx.fillRect(x - ph * 0.11, hipY, ph * 0.09, ph * 0.3);
+    ctx.fillRect(x + ph * 0.02, hipY - ph * 0.05, ph * 0.09, ph * 0.3);
+  } else {
+    ctx.save();
+    ctx.translate(x - ph * 0.055, hipY); ctx.rotate(walk * 0.35);
+    ctx.fillRect(-ph * 0.045, 0, ph * 0.09, ph * 0.52); ctx.restore();
+    ctx.save();
+    ctx.translate(x + ph * 0.055, hipY); ctx.rotate(-walk * 0.35);
+    ctx.fillRect(-ph * 0.045, 0, ph * 0.09, ph * 0.52); ctx.restore();
+  }
+  /* torso (a little hunched for the elderly) + swinging arms */
+  ctx.save();
+  ctx.translate(x, hipY);
+  if (p.cane) ctx.rotate(0.14);
+  ctx.fillStyle = rgbs(shirt);
+  roundRect(-ph * 0.13, -ph * 0.3, ph * 0.26, ph * 0.32, ph * 0.06); ctx.fill();
+  ctx.fillStyle = rgbs(shade(shirt, 0.9));
+  ctx.save(); ctx.rotate(-walk * 0.3); ctx.fillRect(-ph * 0.175, -ph * 0.27, ph * 0.055, ph * 0.26); ctx.restore();
+  ctx.save(); ctx.rotate(walk * 0.3);  ctx.fillRect(ph * 0.12, -ph * 0.27, ph * 0.055, ph * 0.26); ctx.restore();
+  /* head + hair */
+  const headY = -ph * 0.3 - headR * 1.15;
+  ctx.fillStyle = rgbs(skin);
+  ctx.beginPath(); ctx.arc(0, headY, headR, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = rgbs(mixRGB(hexRGB(p.hair), pal.fogC, fg * 0.6));
+  ctx.beginPath(); ctx.arc(0, headY - headR * 0.25, headR * 0.92, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  /* the elderly walker's cane taps along beside them */
+  if (p.cane && air === 0) {
+    ctx.strokeStyle = rgbs(mixRGB([120, 90, 60], pal.fogC, fg * 0.6));
+    ctx.lineWidth = Math.max(1, ph * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(x + ph * 0.2, yB - ph * 0.5);
+    ctx.lineTo(x + ph * 0.27, yB);
+    ctx.stroke();
+  }
+}
+function drawPerson(cx, cy, roadHalfPx, p, fg, pal) {
+  const ph = roadHalfPx * (p.kind === "elder" ? 0.19 : 0.215);
+  /* blood pool — quiet, dark, growing under anyone left on the ground */
+  if (p.blood > 0) {
+    ctx.fillStyle = `rgba(96,10,14,${(0.5 * p.blood).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 1, ph * (0.3 + 0.55 * p.blood), ph * 0.1 * (0.5 + p.blood * 0.7), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (p.state === "walk") {
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath(); ctx.ellipse(cx, cy, ph * 0.17, ph * 0.045, 0, 0, Math.PI * 2); ctx.fill();
+    drawPersonFigure(cx, cy, ph, p, fg, pal, {});
+    if (p.kind === "family") {
+      /* the small child, hand in hand */
+      const cph = ph * 0.55, kx = cx + ph * 0.32;
+      const child = { ...p, shirt: p.childShirt };
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.beginPath(); ctx.ellipse(kx, cy, cph * 0.17, cph * 0.05, 0, 0, Math.PI * 2); ctx.fill();
+      drawPersonFigure(kx, cy, cph, child, fg, pal, {});
+      ctx.strokeStyle = rgbs(mixRGB(hexRGB(p.shirt), pal.fogC, fg * 0.65));
+      ctx.lineWidth = Math.max(1, ph * 0.03);
+      ctx.beginPath();
+      ctx.moveTo(cx + ph * 0.15, cy - ph * 0.55);
+      ctx.lineTo(kx - cph * 0.12, cy - cph * 0.62);
+      ctx.stroke();
+    }
+    return;
+  }
+  /* struck: the whole body rotates around its middle, lifted by p.lift */
+  const liftPx = p.lift * roadHalfPx * 0.00042;
+  ctx.save();
+  ctx.translate(cx, cy - liftPx);
+  ctx.rotate(p.rot);
+  drawPersonFigure(0, ph * 0.4, ph, p, fg, pal, { airborne: p.state === "hit" && !p.landed });
+  ctx.restore();
 }
 
 /* player car — drawn last, always in frame; braking lights up the tail */
@@ -1009,6 +1444,22 @@ function render(now) {
         poly(p1.x + p1.w * f - lw1, p1.y, p1.x + p1.w * f + lw1, p1.y, p2.x + p2.w * f + lw2, p2.y, p2.x + p2.w * f - lw2, p2.y, mc("lane"));
       }
     }
+    /* town districts: concrete sidewalk + curb just outside the rumble */
+    if (seg.urban && p1.w > 8) {
+      const swCol = mixc(shade([148,150,158], 1 - night * 0.55), pal.fogC, fg);
+      const curbCol = mixc(shade([118,120,128], 1 - night * 0.55), pal.fogC, fg);
+      for (const s of [-1, 1]) {
+        poly(p1.x + s*p1.w*1.03, p1.y, p1.x + s*p1.w*1.34, p1.y, p2.x + s*p2.w*1.34, p2.y, p2.x + s*p2.w*1.03, p2.y, swCol);
+        poly(p1.x + s*p1.w*1.03, p1.y, p1.x + s*p1.w*1.09, p1.y, p2.x + s*p2.w*1.09, p2.y, p2.x + s*p2.w*1.03, p2.y, curbCol);
+      }
+    }
+    /* painted crosswalk band */
+    if (seg.cross && p1.w > 8) {
+      const cwCol = mixc(shade([226,226,220], 1 - night * 0.45), pal.fogC, fg);
+      for (const f of [-0.62, -0.32, 0, 0.32, 0.62]) {
+        poly(p1.x + p1.w*(f-0.07), p1.y, p1.x + p1.w*(f+0.07), p1.y, p2.x + p2.w*(f+0.07), p2.y, p2.x + p2.w*(f-0.07), p2.y, cwCol);
+      }
+    }
     maxY = p2.y;
   }
 
@@ -1023,9 +1474,21 @@ function render(now) {
     if (needClip) { ctx.save(); ctx.beginPath(); ctx.rect(-40, 0, W + 80, seg.clip); ctx.clip(); }
     for (const sp of seg.sprites) {
       const sx = s1.x + s1.w * sp.offset;
+      if (sp.type === "bldgT" || sp.type === "bldgM" || sp.type === "bldgL" || sp.type === "gas") {
+        drawBuilding(sx, s1.y, s1.w * 0.5 * sp.scale, s1.w * sp.heightF, sp, seg.fg, pal, night);
+        continue;
+      }
+      if (sp.type === "lamp") { drawStreetLamp(sx, s1.y, s1.w * 0.5 * sp.scale, sp, seg.fg, pal, night); continue; }
       const sh = s1.w * 0.5 * sp.scale;
       const sw = sh * (sp.type === "pine" ? 0.42 : sp.type === "round" ? 0.62 : 0.8);
       drawTreeSprite(sx, s1.y, sw, sh, sp, seg.fg, pal);
+    }
+    for (const pd of seg.peds) {
+      const pct = clamp((pd.z - idx * SEG_LEN) / SEG_LEN, 0, 1);
+      const pw2 = lerp(s1.w, seg.p2.screen.w, pct);
+      const px = lerp(s1.x, seg.p2.screen.x, pct) + pw2 * pd.off;
+      const py = lerp(s1.y, seg.p2.screen.y, pct);
+      drawPerson(px, py, pw2, pd, seg.fg, pal);
     }
     for (const car of seg.cars) {
       const pct = clamp((car.z - idx * SEG_LEN) / SEG_LEN, 0, 1);
@@ -1158,6 +1621,13 @@ function render(now) {
   ctx.fillStyle = "rgba(255,255,255,0.8)";
   ctx.fillText(C.label, 36, 80);
 
+  /* the run keeps a tally — this is what impairment takes */
+  if (struck > 0) {
+    ctx.font = `600 ${Math.round(12 * uiK)}px system-ui, sans-serif`;
+    ctx.fillStyle = "rgba(255,110,90,0.9)";
+    ctx.fillText(`people struck: ${struck}`, 24, 100);
+  }
+
   if (handbrake) {
     ctx.textAlign = "center";
     ctx.font = `700 ${Math.round(13 * uiK)}px system-ui, sans-serif`;
@@ -1234,6 +1704,23 @@ function frame(now) {
 
 /* boot */
 document.getElementById("condDesc").textContent = CONDS[condKey].desc;
+seedPeds();
+pedStockReady = true;                       // districts generated from here on get foot traffic
+/* ---- title card: fades away the moment the drive begins ---- */
+(function () {
+  const tc = document.getElementById("titleCard");
+  if (!tc) return;
+  let gone = false;
+  const hideTitle = () => {
+    if (gone) return;
+    gone = true;
+    tc.classList.add("gone");
+    setTimeout(() => tc.remove(), 1500);
+  };
+  addEventListener("keydown", e => { if (["ArrowUp","w","W"," ","Enter"].includes(e.key)) hideTitle(); });
+  canvas.addEventListener("pointerdown", hideTitle);
+  setTimeout(hideTitle, 12000);             // …or it lifts on its own after a while
+})();
 requestAnimationFrame(frame);
 </script>
 </body>
