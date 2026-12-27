@@ -493,7 +493,7 @@ const SKIN_TONES = [[236,196,168],[214,160,120],[170,116,78],[110,74,48]];
 const SHIRT_COLORS = ["#c05a4a","#4a6fc0","#c0a84a","#5aa06a","#8a5fc0","#d07840","#708090","#b04a78","#4aa8a0"];
 const PANTS_COLORS = ["#2e3240","#3a3a44","#4a4038","#26303e"];
 const HAIR_COLORS  = ["#2a2018","#4a3626","#6a5638","#8a8a92","#c8c8cc","#1a1410"];
-const PED_COUNT = 22;
+const PED_COUNT = 26;
 const peds = [];
 let slowT = 0;                       // brief slow-motion beat after a strike
 let struck = 0;                      // people struck this run
@@ -547,15 +547,19 @@ function stockTown(from, to) {
   const reachIdx = Math.floor((position + PLAYER_Z + DRAW_DIST * SEG_LEN - 600) / SEG_LEN);
   const hi = Math.min(to, reachIdx);
   if (hi - from < 6) return;                                 // district beyond reach — skip
-  let placed = 0;
+  const want = Math.min(4, 1 + Math.floor((hi - from) / 50)); // bigger district, bigger crowd
+  const cand = [];                                           // strangers currently elsewhere
   for (const p of peds) {
-    if (placed >= 2) break;
     if (p.state !== "walk") continue;
     if (p.segIdx >= from && p.segIdx < to) continue;         // already here
-    if (Math.abs(p.z - from * SEG_LEN) < 30000) continue;    // only strangers well away
-    placePedIn(p, from, hi);
-    placed++;
+    if (Math.abs(p.z - from * SEG_LEN) < 20000) continue;    // don't strip the street right next to you
+    cand.push(p);
   }
+  for (let i = cand.length - 1; i > 0; i--) {                // shuffle — never always the same faces
+    const j = Math.floor(rng() * (i + 1));
+    const t = cand[i]; cand[i] = cand[j]; cand[j] = t;
+  }
+  for (let i = 0; i < cand.length && i < want; i++) placePedIn(cand[i], from, hi);
 }
 /* seed the peds spread over every town district inside the initial view
    window, so no town starts out empty */
@@ -588,6 +592,10 @@ function removePedFromBucket(p) {
 }
 function recyclePed(p) {
   removePedFromBucket(p);
+  /* the road forgets: the slot returns to the pool as a fresh passer-by,
+     otherwise every life taken permanently shrinks the cast */
+  p.state = "walk"; p.landed = false; p.blood = 0;
+  p.lift = 0; p.vl = 0; p.vz = 0; p.rot = 0; p.vr = 0; p.hitT = 0;
   let ok = false;
   for (let tries = 0; tries < 6 && !ok; tries++) ok = placePed(p);
   if (!ok) p.z = position - 3000;  // no town nearby — wait behind you
