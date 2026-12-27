@@ -79,10 +79,46 @@
   }
   #titleCard .tcHint { display: block; margin-top: 28px; color: #b9b2a6; font-size: 13px; letter-spacing: 0.08em; }
 </style>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%2312101e%22%2F%3E%3Cg%20transform%3D%22translate%2826%2034%29%20rotate%28-8%29%22%3E%3Crect%20x%3D%22-13%22%20y%3D%22-22%22%20width%3D%2226%22%20height%3D%2240%22%20rx%3D%226%22%20fill%3D%22%23e8b23c%22%20stroke%3D%22%230a0812%22%20stroke-width%3D%222.5%22%2F%3E%3Crect%20x%3D%22-13%22%20y%3D%22-6%22%20width%3D%2226%22%20height%3D%2212%22%20fill%3D%22%23171326%22%2F%3E%3Cellipse%20cx%3D%220%22%20cy%3D%22-21%22%20rx%3D%2212%22%20ry%3D%224%22%20fill%3D%22%23c6ccd4%22%20stroke%3D%22%230a0812%22%20stroke-width%3D%222%22%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%22translate%2845%2044%29%20rotate%2830%29%22%3E%3Crect%20x%3D%22-12%22%20y%3D%22-6%22%20width%3D%2224%22%20height%3D%2212%22%20rx%3D%226%22%20fill%3D%22%23f4ede2%22%20stroke%3D%22%230a0812%22%20stroke-width%3D%222.5%22%2F%3E%3Cpath%20d%3D%22M0%20-6%20h-6%20a6%206%200%200%200%200%2012%20h6%20z%22%20fill%3D%22%23e05a5a%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 </head>
 <body>
 <canvas id="game"></canvas>
 <div id="titleCard"><div>
+<svg width="230" height="150" viewBox="0 0 260 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Beer can and pills emblem" style="margin-bottom:4px">
+<defs>
+<radialGradient id="glow" cx="50%" cy="55%" r="55%"><stop offset="0%" stop-color="#e08a3c" stop-opacity="0.35"/><stop offset="100%" stop-color="#e08a3c" stop-opacity="0"/></radialGradient>
+<linearGradient id="canBody" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#8a5a1c"/><stop offset="35%" stop-color="#e8b23c"/><stop offset="60%" stop-color="#f6cf6e"/><stop offset="100%" stop-color="#b97f24"/></linearGradient>
+<linearGradient id="lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d9dee6"/><stop offset="100%" stop-color="#9aa2ae"/></linearGradient>
+</defs>
+<ellipse cx="130" cy="92" rx="118" ry="62" fill="url(#glow)"/>
+<path d="M18 146 H242" stroke="#3a3654" stroke-width="4" stroke-linecap="round"/>
+<path d="M18 146 H242" stroke="#e08a3c" stroke-width="4" stroke-linecap="round" stroke-dasharray="14 18" opacity="0.8"/>
+<g transform="translate(88 92) rotate(-8)">
+<rect x="-30" y="-52" width="60" height="98" rx="12" fill="url(#canBody)" stroke="#2a1c08" stroke-width="3"/>
+<ellipse cx="0" cy="-50" rx="28" ry="9" fill="url(#lid)" stroke="#2a1c08" stroke-width="3"/>
+<ellipse cx="0" cy="-50" rx="18" ry="5" fill="#7d8590"/>
+<rect x="-6" y="-58" width="12" height="7" rx="3" fill="#c6ccd4" stroke="#2a1c08" stroke-width="2"/>
+<rect x="-30" y="-14" width="60" height="30" fill="#171326" opacity="0.9"/>
+<path d="M-22 1 h44 M-22 9 h30" stroke="#e08a3c" stroke-width="3" stroke-linecap="round"/>
+<rect x="-22" y="-44" width="9" height="24" rx="4.5" fill="#ffffff" opacity="0.3"/>
+</g>
+<g transform="translate(178 66) rotate(32)">
+<rect x="-27" y="-13" width="54" height="26" rx="13" fill="#f4ede2" stroke="#241a10" stroke-width="3"/>
+<path d="M0 -13 h-14 a13 13 0 0 0 0 26 h14 z" fill="#e05a5a"/>
+<rect x="-2" y="-13" width="4" height="26" fill="#241a10" opacity="0.35"/>
+<ellipse cx="8" cy="-6" rx="10" ry="3.5" fill="#ffffff" opacity="0.45"/>
+</g>
+<g transform="translate(196 118)">
+<circle r="15" fill="#f4ede2" stroke="#241a10" stroke-width="3"/>
+<path d="M-10 0 H10" stroke="#b9ab93" stroke-width="3" stroke-linecap="round"/>
+</g>
+<g fill="#ffd98a">
+<path d="M40 40 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 z"/>
+<path d="M222 34 l2.5 6.5 6.5 2.5 -6.5 2.5 -2.5 6.5 -2.5 -6.5 -6.5 -2.5 6.5 -2.5 z" opacity="0.8"/>
+<circle cx="235" cy="95" r="3" opacity="0.7"/>
+<circle cx="30" cy="100" r="2.5" opacity="0.6"/>
+</g>
+</svg>
   <h1>Endless reckless driving</h1>
   <p class="tcSub">the road goes on &mdash; until you stop it</p>
   <span class="tcHint">hold ↑ / W to roll · ← → steer · Esc pauses</span>
@@ -90,6 +126,41 @@
 <button id="pauseBtn" title="Pause (Esc)">⏸</button>
 <div id="pauseMenu">
   <div class="panel">
+    <div style="text-align:center;margin-bottom:8px"><svg width="84" height="55" viewBox="0 0 260 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Beer can and pills emblem" style="opacity:0.95">
+<defs>
+<radialGradient id="glowP" cx="50%" cy="55%" r="55%"><stop offset="0%" stop-color="#e08a3c" stop-opacity="0.35"/><stop offset="100%" stop-color="#e08a3c" stop-opacity="0"/></radialGradient>
+<linearGradient id="canBodyP" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#8a5a1c"/><stop offset="35%" stop-color="#e8b23c"/><stop offset="60%" stop-color="#f6cf6e"/><stop offset="100%" stop-color="#b97f24"/></linearGradient>
+<linearGradient id="lidP" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d9dee6"/><stop offset="100%" stop-color="#9aa2ae"/></linearGradient>
+</defs>
+<ellipse cx="130" cy="92" rx="118" ry="62" fill="url(#glowP)"/>
+<path d="M18 146 H242" stroke="#3a3654" stroke-width="4" stroke-linecap="round"/>
+<path d="M18 146 H242" stroke="#e08a3c" stroke-width="4" stroke-linecap="round" stroke-dasharray="14 18" opacity="0.8"/>
+<g transform="translate(88 92) rotate(-8)">
+<rect x="-30" y="-52" width="60" height="98" rx="12" fill="url(#canBodyP)" stroke="#2a1c08" stroke-width="3"/>
+<ellipse cx="0" cy="-50" rx="28" ry="9" fill="url(#lidP)" stroke="#2a1c08" stroke-width="3"/>
+<ellipse cx="0" cy="-50" rx="18" ry="5" fill="#7d8590"/>
+<rect x="-6" y="-58" width="12" height="7" rx="3" fill="#c6ccd4" stroke="#2a1c08" stroke-width="2"/>
+<rect x="-30" y="-14" width="60" height="30" fill="#171326" opacity="0.9"/>
+<path d="M-22 1 h44 M-22 9 h30" stroke="#e08a3c" stroke-width="3" stroke-linecap="round"/>
+<rect x="-22" y="-44" width="9" height="24" rx="4.5" fill="#ffffff" opacity="0.3"/>
+</g>
+<g transform="translate(178 66) rotate(32)">
+<rect x="-27" y="-13" width="54" height="26" rx="13" fill="#f4ede2" stroke="#241a10" stroke-width="3"/>
+<path d="M0 -13 h-14 a13 13 0 0 0 0 26 h14 z" fill="#e05a5a"/>
+<rect x="-2" y="-13" width="4" height="26" fill="#241a10" opacity="0.35"/>
+<ellipse cx="8" cy="-6" rx="10" ry="3.5" fill="#ffffff" opacity="0.45"/>
+</g>
+<g transform="translate(196 118)">
+<circle r="15" fill="#f4ede2" stroke="#241a10" stroke-width="3"/>
+<path d="M-10 0 H10" stroke="#b9ab93" stroke-width="3" stroke-linecap="round"/>
+</g>
+<g fill="#ffd98a">
+<path d="M40 40 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 z"/>
+<path d="M222 34 l2.5 6.5 6.5 2.5 -6.5 2.5 -2.5 6.5 -2.5 -6.5 -6.5 -2.5 6.5 -2.5 z" opacity="0.8"/>
+<circle cx="235" cy="95" r="3" opacity="0.7"/>
+<circle cx="30" cy="100" r="2.5" opacity="0.6"/>
+</g>
+</svg></div>
     <h2>Paused</h2>
     <p class="sub">the road will wait for you</p>
 
