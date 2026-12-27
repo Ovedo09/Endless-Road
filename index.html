@@ -1820,22 +1820,28 @@ function render(now) {
     const carCX = W / 2, carBY = H - 40 * HK + bounce;
     const hy = H * 0.44;                       // approximate horizon
     const a = 0.10 + 0.55 * night;             // faint by day, strong at night
+    /* wider cones, layered 3x (broad faint + mid + core) with a mid-stop fade
+       so the edges melt into the scene instead of reading as hard triangles */
+    const layers = [[2.1, 0.20], [1.4, 0.28], [0.8, 0.38]];
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (const s of [-1, 1]) {
       const bx = carCX + s * hw * 0.36, by = carBY - hh * 0.45;
-      const tx = carCX + s * hw * 0.16, ty = hy;
-      const g = ctx.createLinearGradient(bx, by, tx, ty);
-      g.addColorStop(0, `rgba(255,240,190,${(0.5 * a).toFixed(3)})`);
-      g.addColorStop(1, "rgba(255,240,190,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(bx - hw * 0.06, by);
-      ctx.lineTo(bx + hw * 0.06, by);
-      ctx.lineTo(tx + hw * 0.05, ty);
-      ctx.lineTo(tx - hw * 0.05, ty);
-      ctx.closePath();
-      ctx.fill();
+      const tx = carCX + s * hw * 0.30, ty = hy;
+      for (const [wf, aw] of layers) {
+        const g = ctx.createLinearGradient(bx, by, tx, ty);
+        g.addColorStop(0, `rgba(255,238,185,${(aw * a * 0.55).toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(255,238,185,${(aw * a * 0.22).toFixed(3)})`);
+        g.addColorStop(1, "rgba(255,238,185,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(bx - hw * 0.09 * wf, by);
+        ctx.lineTo(bx + hw * 0.09 * wf, by);
+        ctx.lineTo(tx + hw * 0.17 * wf, ty);
+        ctx.lineTo(tx - hw * 0.17 * wf, ty);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
