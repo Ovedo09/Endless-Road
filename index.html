@@ -60,6 +60,13 @@
     font-size:11.5px; line-height:1.5; color:#f0c9c0;
   }
 
+  .radioRow { align-items: center; gap: 8px; }
+  .radioName {
+    flex: 1; text-align: center; font-size: 13px; color: #ffd9a8;
+    letter-spacing: 0.6px; white-space: nowrap; overflow: hidden;
+  }
+  .radioBtn { min-width: 42px; padding: 6px 10px; }
+
   /* ---- title card — fades away when the drive begins ---- */
   #titleCard {
     position: fixed; inset: 0; z-index: 4; pointer-events: none;
@@ -194,6 +201,13 @@
       <input type="checkbox" id="musicChk">
     </div>
 
+    <div class="row radioRow">
+      <label>Radio</label>
+      <button class="toggleBtn radioBtn" id="radioPrev" title="previous station">&#9664;</button>
+      <span class="radioName" id="radioName">90.1 FM &middot; CRUISE AIR</span>
+      <button class="toggleBtn radioBtn" id="radioNext" title="next station">&#9654;</button>
+    </div>
+
     <div class="row">
       <label for="volRange">Volume</label>
       <input type="range" id="volRange" min="0" max="100" value="55">
@@ -212,7 +226,7 @@
     </div>
 
     <button class="resumeBtn" id="resumeBtn">Resume driving</button>
-    <p class="hint">Esc or P also toggles pause · keys 1–7 switch driver state</p>
+    <p class="hint">Esc or P also toggles pause · keys 1–7 switch driver state · M radio power · [ ] tune station</p>
   </div>
 </div>
 <script>
@@ -224,7 +238,7 @@
    you ever see.
    Controls:  ← → or A/D steer · ↑/W gas · ↓/S brake
               SPACE/B handbrake (stay parked wherever you like)
-              M music · H horn · F fullscreen · Esc/P pause
+              M radio · [ ] tune · H horn · F fullscreen · Esc/P pause
               1–7 driver state (sober / drunk / THC / ketamine / fentanyl)
    On touch: hold left / right side of the screen to steer,
              or tap the ⏸ button for the pause menu.
@@ -765,6 +779,8 @@ addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
   if (k === "m") toggleMusic();
+  if (k === "]" || k === ".") tuneStation(1);
+  if (k === "[" || k === ",") tuneStation(-1);
   if (k === "h") { initAudio(); playHorn(330 + rng() * 60); }
   if (k === "f") toggleFullscreen();
   if (k === " " || k === "b") { handbrake = !handbrake; }
@@ -797,6 +813,7 @@ function updateTouch() {
 /* ---------------- audio ---------------- */
 let AC = null, master = null, engineOsc = null, engineOsc2 = null, engineGain = null, engineFilter = null;
 let windGain = null, gravelGain = null, screechGain = null, noiseBuf = null, musicOn = false, chordIdx = 0, delayNode = null;
+let stationIdx = 0, stationStep = 0, stationToken = 0, radioFlashUntil = 0;
 let volumeLevel = 0.55;              // 0..1, controlled from the pause menu
 function applyVolume() { if (master) master.gain.value = volumeLevel; }
 function initAudio() {
@@ -843,7 +860,8 @@ function toggleMusic() {
   initAudio(); if (!AC) return;
   musicOn = !musicOn;
   musicChk.checked = musicOn;
-  if (musicOn) scheduleChord();
+  if (musicOn) pumpStation();
+  else { stationToken++; flashRadio(); }
 }
 const CHORDS = [
   [110.00, 164.81, 196.00, 261.63], // Am
@@ -851,11 +869,108 @@ const CHORDS = [
   [130.81, 196.00, 246.94, 329.63], // C
   [ 98.00, 146.83, 196.00, 246.94], // G
 ];
-function scheduleChord() {
+/* ---------------- car radio: six stations, one shared studio ---------------- */
+const STATIONS = [
+  { freq: "90.1",  genre: "CRUISE AIR", fn: ambientBar },  // the original music, unchanged
+  { freq: "96.7",  genre: "ROCK",       fn: rockBar },
+  { freq: "101.3", genre: "CLASSICAL",  fn: classicalBar },
+  { freq: "104.5", genre: "HIP-HOP",    fn: rapBar },
+  { freq: "107.9", genre: "SOUL",       fn: soulBar },
+  { freq: "88.3",  genre: "SYNTHWAVE",  fn: electroBar },
+];
+function radioLabel() { const s = STATIONS[stationIdx]; return s.freq + " FM · " + s.genre; }
+function updateRadioUI() {
+  const el = document.getElementById("radioName");
+  if (el) el.textContent = radioLabel();
+}
+function flashRadio() {
+  radioFlashUntil = performance.now() + 4000;
+  updateRadioUI();
+}
+function pumpStation() {           // (re)start playback of the current station
+  stationToken++;
+  staticBurst();
   if (!musicOn || !AC) return;
-  if (paused) { setTimeout(scheduleChord, 7000); return; } // don't stack chords while time is frozen
-  const freqs = CHORDS[chordIdx % CHORDS.length]; chordIdx++;
+  const tok = stationToken;
+  stationLoop(tok);
+}
+function stationLoop(tok) {        // token-guarded chain: retuning/power-off kills the old one
+  if (!musicOn || !AC || stationToken !== tok) return;
+  if (paused) { setTimeout(function () { stationLoop(tok); }, 2000); return; }
+  const t = AC.currentTime + 0.06;
+  let len = 2;
+  try { len = STATIONS[stationIdx].fn(t) || 2; } catch (e) { /* a bad bar must not kill the radio */ }
+  setTimeout(function () { stationLoop(tok); }, Math.max(300, (len - 0.2) * 1000));
+}
+function tuneStation(dir) {
+  stationIdx = (stationIdx + dir + STATIONS.length) % STATIONS.length;
+  stationStep = 0;
+  flashRadio();
+  if (musicOn) { initAudio(); if (AC) pumpStation(); }
+}
+function staticBurst() {           // the little burst of static when you turn the dial
+  if (!AC) return;
   const t = AC.currentTime;
+  rNoise(t, 0.22, "bandpass", 900 + rng() * 600, 0.20, 1.2);
+  rNoise(t + 0.09, 0.10, "highpass", 2600, 0.10);
+}
+
+/* --- tiny shared synth toolkit (all stations sound like they share a studio) --- */
+function rTone(t, f, dur, type, vol, dest, detune) {
+  const o = AC.createOscillator(); o.type = type; o.frequency.value = f;
+  if (detune) o.detune.value = detune;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + Math.min(0.03, dur * 0.25));
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(dest || master);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function rNoise(t, dur, fType, freq, vol, q) {
+  const src = AC.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const bp = AC.createBiquadFilter(); bp.type = fType; bp.frequency.value = freq;
+  if (q) bp.Q.value = q;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(bp); bp.connect(g); g.connect(master);
+  src.start(t); src.stop(t + dur + 0.05);
+}
+function rKick(t, vol) {
+  const o = AC.createOscillator(); o.type = "sine";
+  o.frequency.setValueAtTime(140, t);
+  o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+  const g = AC.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.3);
+}
+function rSnare(t, vol) { rNoise(t, 0.16, "bandpass", 1800, vol, 0.8); rTone(t, 190, 0.1, "triangle", vol * 0.5); }
+function rHat(t, vol, open) { rNoise(t, open ? 0.24 : 0.045, "highpass", 7200, vol); }
+function bassPluck(t, f, dur, vol) {
+  const o = AC.createOscillator(); o.type = "sine"; o.frequency.value = f;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 480;
+  o.connect(lp); lp.connect(g); g.connect(master);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function pianoNote(t, f, dur, vol) {  // classical-ish: fundamental + soft harmonics
+  rTone(t, f, dur, "sine", vol);
+  rTone(t, f * 2, dur * 0.7, "sine", vol * 0.35);
+  rTone(t, f * 2.98, dur * 0.4, "sine", vol * 0.12);
+}
+function guitarStab(t, f, dur, vol) { // chuggy muted power chord
+  rTone(t, f, dur, "sawtooth", vol);
+  rTone(t, f * 1.5, dur, "sawtooth", vol * 0.7, null, 6);
+}
+
+/* --- station 1: CRUISE AIR — the original ambient pad, exactly as it was --- */
+function ambientBar(t) {
+  const freqs = CHORDS[chordIdx % CHORDS.length]; chordIdx++;
   for (const f of freqs) {
     const o = AC.createOscillator(); o.type = "triangle"; o.frequency.value = f;
     const g = AC.createGain();
@@ -867,7 +982,111 @@ function scheduleChord() {
     o.connect(lp); lp.connect(g); g.connect(delayNode); g.connect(master);
     o.start(t); o.stop(t + 9);
   }
-  setTimeout(scheduleChord, 7000);
+  return 7.0;
+}
+
+/* --- station 2: ROCK — 120 BPM, chugging eighths, Em–C–G–D --- */
+function rockBar(t) {
+  const e = 0.25;                                    // eighth note
+  const roots = [82.41, 130.81, 98.00, 146.83];     // Em C G D
+  const r = roots[stationStep % 4]; stationStep++;
+  for (let i = 0; i < 8; i++) {
+    const tt = t + i * e, acc = (i % 2 === 0);
+    guitarStab(tt, r, acc ? 0.2 : 0.09, acc ? 0.05 : 0.028);
+    rHat(tt, i === 7 ? 0.05 : 0.028, i === 7);
+  }
+  rKick(t, 0.5); rKick(t + 4 * e, 0.45);
+  rSnare(t + 2 * e, 0.3); rSnare(t + 6 * e, 0.3);
+  return 2.0;
+}
+
+/* --- station 3: CLASSICAL — 90 BPM waltz, Pachelbel-ish C–G–Am–Em–F–C–F–G --- */
+function classicalBar(t) {
+  const beat = 2 / 3;
+  const prog = [
+    [65.41, [130.81, 164.81, 196.00]],  // C
+    [98.00, [123.47, 146.83, 196.00]],  // G
+    [110.00, [164.81, 196.00, 261.63]], // Am
+    [82.41, [164.81, 196.00, 246.94]],  // Em
+    [87.31, [174.61, 220.00, 261.63]], // F
+    [65.41, [130.81, 164.81, 196.00]], // C
+    [87.31, [174.61, 220.00, 261.63]], // F
+    [98.00, [123.47, 146.83, 196.00]], // G
+  ];
+  const c = prog[stationStep % 8]; stationStep++;
+  pianoNote(t, c[0], 1.7, 0.07);
+  for (let b = 1; b <= 2; b++) {                   // beats 2 and 3: gentle arpeggios
+    const notes = (b === 1) ? c[1] : [c[1][2], c[1][1], c[1][0]];
+    for (let k = 0; k < 3; k++) pianoNote(t + b * beat + k * beat / 3, notes[k], 0.5, 0.05);
+  }
+  return 2.0;
+}
+
+/* --- station 4: HIP-HOP — 85 BPM boom-bap with swing, Am–G–F–E subs --- */
+function rapBar(t) {
+  const e = 60 / 85 / 2, swing = e * 0.16;         // swung eighths
+  const roots = [110.00, 98.00, 87.31, 82.41];     // A G F E
+  const r = roots[stationStep % 4]; stationStep++;
+  const penta = [440.00, 523.25, 587.33, 659.25, 783.99];
+  for (let i = 0; i < 8; i++) {
+    const tt = t + i * e + (i % 2 ? swing : 0);
+    rHat(tt, i === 7 && stationStep % 2 === 0 ? 0.045 : 0.03, i === 7 && stationStep % 2 === 0);
+  }
+  rKick(t, 0.5); rKick(t + 5 * e, 0.4);
+  rSnare(t + 2 * e, 0.28); rSnare(t + 6 * e, 0.28);
+  bassPluck(t, r, 1.0, 0.1); bassPluck(t + 4 * e, r, 0.5, 0.08);
+  const m = penta[stationStep % 5];
+  rTone(t + 3 * e, m, 0.18, "triangle", 0.05);
+  rTone(t + 3 * e + 0.22, m * 1.19, 0.16, "triangle", 0.04);
+  return e * 8;
+}
+
+/* --- station 5: SOUL — 72 BPM shuffle, warm Fmaj7–Em7–Dm7–Cmaj7 Rhodes --- */
+function soulBar(t) {
+  const beat = 60 / 72, bar = beat * 4;
+  const chords = [
+    [174.61, 220.00, 261.63, 329.63],  // Fmaj7
+    [164.81, 196.00, 246.94, 293.66],  // Em7
+    [146.83, 174.61, 220.00, 261.63],  // Dm7
+    [130.81, 164.81, 196.00, 246.94],  // Cmaj7
+  ];
+  const roots = [87.31, 82.41, 73.42, 65.41];
+  const i = stationStep % 4; stationStep++;
+  const ch = chords[i];
+  for (let k = 0; k < ch.length; k++) {            // swell in, ring past the bar line
+    rTone(t + k * 0.03, ch[k], bar + 1.1, "triangle", 0.026);
+    rTone(t + k * 0.03, ch[k], bar + 1.1, "sine", 0.02, null, 7);
+  }
+  bassPluck(t, roots[i], 0.9, 0.09);
+  bassPluck(t + 2 * beat, roots[i] * 1.5, 0.6, 0.07);
+  bassPluck(t + 3.5 * beat, roots[(i + 1) % 4] * 0.94, 0.5, 0.07); // walk-up to next chord
+  for (let b = 0; b < 4; b++) {                    // shuffle ticks
+    rHat(t + b * beat, 0.02, false);
+    rHat(t + b * beat + beat * 0.66, 0.014, false);
+  }
+  return bar;
+}
+
+/* --- station 6: SYNTHWAVE — 100 BPM, four-on-the-floor, arp through the delay --- */
+function electroBar(t) {
+  const e = 0.15;                                   // sixteenth
+  const roots = [110.00, 87.31, 130.81, 98.00];    // Am F C G
+  const r = roots[stationStep % 4]; stationStep++;
+  for (let b = 0; b < 4; b++) rKick(t + b * 0.6, 0.42);
+  rNoise(t + 0.6, 0.1, "bandpass", 1100, 0.16, 1); // claps on 2 and 4
+  rNoise(t + 0.62, 0.08, "bandpass", 1300, 0.1, 1);
+  rNoise(t + 1.8, 0.1, "bandpass", 1100, 0.16, 1);
+  rNoise(t + 1.82, 0.08, "bandpass", 1300, 0.1, 1);
+  for (let i = 0; i < 8; i++) {                    // off-beat open hats + driving bass
+    rHat(t + i * 0.3 + 0.15, 0.045, true);
+    rTone(t + i * 0.3, r, 0.22, "sawtooth", 0.055);
+  }
+  const arp = [r * 2, r * 2.5, r * 3, r * 4];      // sparkle sixteenths, half echoed
+  for (let i = 0; i < 16; i++) {
+    const dest = (i % 4 === 0) ? delayNode : null;
+    rTone(t + i * e, arp[i % 4], 0.13, "sawtooth", 0.02, dest);
+  }
+  return 2.4;
 }
 /* soft thud, louder with impact (0..1) */
 function thudSound(impact) {
@@ -1707,6 +1926,14 @@ function render(now) {
     ctx.fillText(`people struck: ${struck}`, 24, 100);
   }
 
+  /* car radio readout */
+  if (musicOn || performance.now() < radioFlashUntil) {
+    const st = STATIONS[stationIdx];
+    ctx.font = `600 ${Math.round(11 * uiK)}px system-ui, sans-serif`;
+    ctx.fillStyle = musicOn ? "rgba(130,215,255,0.85)" : "rgba(130,215,255,0.45)";
+    ctx.fillText(`\u266A ${st.freq} FM \u00B7 ${st.genre}` + (musicOn ? "" : "  (off \u00B7 M)"), 24, 118);
+  }
+
   if (handbrake) {
     ctx.textAlign = "center";
     ctx.font = `700 ${Math.round(13 * uiK)}px system-ui, sans-serif`;
@@ -1735,7 +1962,7 @@ function render(now) {
     ctx.textAlign = "center";
     ctx.font = `500 ${Math.round(12.5 * uiK)}px system-ui, sans-serif`;
     ctx.fillStyle = `rgba(255,255,255,${(0.55 * hintAlpha).toFixed(2)})`;
-    ctx.fillText("← → steer · ↑ gas · ↓ brake · SPACE handbrake · 1–7 driver state · M music · H horn · F fullscreen · Esc pause", W / 2, H - 14);
+    ctx.fillText("← → steer · ↑ gas · ↓ brake · SPACE handbrake · 1–7 driver state · M radio · [ ] tune · H horn · F fullscreen · Esc pause", W / 2, H - 14);
   }
   }
 }
@@ -1765,6 +1992,9 @@ document.getElementById("unitBtn").addEventListener("click", e => {
 document.getElementById("musicChk").addEventListener("change", e => {
   if (e.target.checked !== musicOn) toggleMusic();
 });
+document.getElementById("radioPrev").addEventListener("click", () => tuneStation(-1));
+document.getElementById("radioNext").addEventListener("click", () => tuneStation(1));
+updateRadioUI();
 document.getElementById("volRange").addEventListener("input", e => {
   volumeLevel = e.target.value / 100;
   applyVolume();
