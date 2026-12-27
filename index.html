@@ -679,7 +679,7 @@ function recyclePed(p) {
   removePedFromBucket(p);
   /* the road forgets: the slot returns to the pool as a fresh passer-by,
      otherwise every life taken permanently shrinks the cast */
-  p.state = "walk"; p.landed = false; p.blood = 0;
+  p.state = "walk"; p.landed = false; p.blood = 0; p.sev = 1; p.smearT = 0;
   p.lift = 0; p.vl = 0; p.vz = 0; p.rot = 0; p.vr = 0; p.hitT = 0;
   let ok = false;
   for (let tries = 0; tries < 6 && !ok; tries++) ok = placePed(p);
@@ -694,6 +694,13 @@ function hitPed(p) {
   p.vr = (rng() < 0.5 ? -1 : 1) * (4 + power * 9); // tumble
   p.lieDir = rng() < 0.5 ? -1 : 1;
   struck++;
+  const sev = strikeSeverity();                 // every further life costs more
+  p.sev = sev; p.smearT = 0;
+  for (let i = 0; i < 2 + Math.round(sev); i++) {   // fresh pools at the impact
+    addStain(p.z + (rng() - 0.5) * 320, p.off + (rng() - 0.5) * 0.12,
+             (0.055 + rng() * 0.075) * Math.sqrt(sev), 0.42 + rng() * 0.22);
+  }
+  spawnSpray(p.z, p.off, sev, power);           // the burst — arcs of spatter
   slowT = 1;                                       // the world holds its breath
   hitFlash = 1; shake = 1.4;
   thudSound(1);
@@ -703,6 +710,71 @@ function hitPed(p) {
     ? "A parent and a child were right there.\nOne instant, two lives — Two flies in one smell so to say!"
     : "You struck a pedestrian.\nShould've gotten out of the way.";
   bannerT = 6;
+}
+/* ---------------- blood (the road remembers) ---------------- */
+/* decals persist on the asphalt behind the player; airborne droplets arc
+   under gravity and land as fresh stains. The severity multiplier climbs
+   with every additional life taken, so a repeat offender's stretch of road
+   tells the whole story — more spatter, wider pools, longer trails. */
+function strikeSeverity() { return Math.min(3.2, 1 + Math.max(0, struck - 1) * 0.45); }
+const stains = [];                 // pooled decals {z, off, r, a, lobes, seg}
+const sprays = [];                 // airborne droplets {z, off, lift, vl, vz, r, a}
+function dropStain(s) {
+  if (s.seg >= 0 && segments[s.seg] && segments[s.seg].stains) {
+    const l = segments[s.seg].stains, i = l.indexOf(s);
+    if (i >= 0) l.splice(i, 1);
+  }
+  s.seg = -1;
+}
+function addStain(z, off, r, a) {
+  if (!isFinite(z) || !isFinite(r) || r <= 0) return;
+  while (stains.length >= 90) dropStain(stains.shift());   // oldest goes first
+  const idx = segIndexOf(z);
+  if (!segments[idx]) return;
+  const lobes = [];                 // ragged spatter satellites around the pool
+  const n = 2 + Math.floor(rng() * 3);
+  for (let i = 0; i < n; i++) {
+    const ang = rng() * Math.PI * 2, d = 0.35 + rng() * 0.75;
+    lobes.push({ dx: Math.cos(ang) * d, dy: Math.sin(ang) * d * 0.38, s: 0.35 + rng() * 0.5 });
+  }
+  const s = { z, off, r, a, lobes, seg: idx };
+  if (!segments[idx].stains) segments[idx].stains = [];
+  segments[idx].stains.push(s);
+  stains.push(s);
+}
+function spawnSpray(z, off, sev, power) {
+  const n = Math.round((7 + power * 9) * sev);
+  for (let i = 0; i < n; i++) {
+    sprays.push({
+      z: z + (rng() - 0.3) * 260 * (1 + power),  // mostly thrown forward
+      off: off + (rng() - 0.5) * 0.16,
+      lift: 40 + rng() * 260,
+      vl: 300 + rng() * 900 * (0.6 + power),
+      vz: speed * (0.25 + rng() * 0.5),
+      r: 0.5 + rng() * 0.9,
+      a: 0.55 + rng() * 0.35,
+    });
+  }
+}
+function updateBlood(dt) {
+  /* droplets: arc, drag, and stain the asphalt where they land */
+  for (let i = sprays.length - 1; i >= 0; i--) {
+    const s = sprays[i];
+    s.vl -= 5200 * dt;
+    s.lift += s.vl * dt;
+    s.z += s.vz * dt;
+    s.vz *= Math.max(0, 1 - dt * 1.1);
+    if (s.lift <= 0) {
+      addStain(s.z, s.off, s.r * 0.055, s.a * 0.5);
+      sprays.splice(i, 1);
+    } else if (s.z < position - PLAYER_Z - 4000 || s.z > position + DRAW_DIST * SEG_LEN) {
+      sprays.splice(i, 1);
+    }
+  }
+  /* decals linger until they are far behind */
+  for (let i = stains.length - 1; i >= 0; i--) {
+    if (stains[i].z < position - PLAYER_Z - 4000) { dropStain(stains[i]); stains.splice(i, 1); }
+  }
 }
 let pedPrevFrontZ = null;
 function updatePeds(dt) {
@@ -753,6 +825,8 @@ function updatePeds(dt) {
           p.vr *= 0.4;
           shake = Math.max(shake, 0.9);
           thudSound(0.9);                          // the body hits the ground
+          addStain(p.z, p.off, 0.085 * Math.sqrt(p.sev || 1), 0.5);   // the body arrives
+          spawnSpray(p.z, p.off, (p.sev || 1) * 0.8, 0.5);            // secondary splash
         }
         const lie = p.lieDir * Math.PI / 2;
         let rd = lie - p.rot;                                  // shortest way round
@@ -761,8 +835,16 @@ function updatePeds(dt) {
         if (Math.abs(rd) < 0.06) { p.state = "down"; p.rot = lie; }
       }
       if (p.state === "down") {
-        p.blood = Math.min(1, p.blood + dt * 0.35);   // it spreads, slowly, quietly
+        p.blood = Math.min(1, p.blood + dt * (0.3 + 0.22 * (p.sev || 1))); // it spreads
         p.z += p.vz * dt; p.vz *= Math.max(0, 1 - dt * 2);
+        if (Math.abs(p.vz) > 110) {               // a smeared trail as the body drags
+          p.smearT -= dt;
+          if (p.smearT <= 0) {
+            p.smearT = 0.05;
+            addStain(p.z + (rng() - 0.5) * 120, p.off + (rng() - 0.5) * 0.05,
+                     (0.022 + rng() * 0.028) * Math.sqrt(p.sev || 1), 0.26 + rng() * 0.18);
+          }
+        }
       }
       const rel = p.z - frontZ;
       if (rel < -PLAYER_Z - 3500 || rel > DRAW_DIST * SEG_LEN) recyclePed(p);
@@ -1354,6 +1436,7 @@ function update(dt) {
   }
 
   updatePeds(dt);
+  updateBlood(dt);
 
   /* roadside collisions: trees punish deep off-roading (bushes just rustle) */
   if (Math.abs(playerX) > 0.95 && speed > OFFROAD_LIMIT * 0.6) {
@@ -1576,14 +1659,37 @@ function drawPersonFigure(x, yB, ph, p, fg, pal, opts) {
     ctx.stroke();
   }
 }
+/* road decal — dark arterial pools with ragged spatter satellites */
+function drawStain(cx, cy, roadHalfPx, st, fg, pal) {
+  const base = roadHalfPx * st.r;
+  const fade = st.a * (1 - fg * 0.72);
+  if (fade <= 0.03 || base < 0.7) return;
+  ctx.fillStyle = css(mixRGB([88, 8, 12], pal.fogC, 0.2 + fg * 0.65), fade.toFixed(3));
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, base, base * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = css(mixRGB([142, 16, 20], pal.fogC, 0.28 + fg * 0.6), (fade * 0.55).toFixed(3));
+  for (const lb of st.lobes) {
+    ctx.beginPath();
+    ctx.ellipse(cx + lb.dx * base, cy + lb.dy * base, base * lb.s, base * lb.s * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
 function drawPerson(cx, cy, roadHalfPx, p, fg, pal) {
   const ph = roadHalfPx * (p.kind === "elder" ? 0.19 : 0.215);
-  /* blood pool — quiet, dark, growing under anyone left on the ground */
+  /* blood pool — wider and darker the heavier the toll has been climbing */
   if (p.blood > 0) {
-    ctx.fillStyle = `rgba(96,10,14,${(0.5 * p.blood).toFixed(2)})`;
+    const sv = Math.sqrt(p.sev || 1);
+    ctx.fillStyle = `rgba(96,10,14,${Math.min(0.72, 0.5 * p.blood * sv).toFixed(2)})`;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 1, ph * (0.3 + 0.55 * p.blood), ph * 0.1 * (0.5 + p.blood * 0.7), 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 1, ph * (0.3 + 0.55 * p.blood) * sv, ph * 0.1 * (0.5 + p.blood * 0.7) * sv, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (p.blood > 0.4) {                            // wet sheen at the centre
+      ctx.fillStyle = `rgba(150,18,22,${(0.28 * p.blood).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 1, ph * 0.16 * sv, ph * 0.055 * sv, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   if (p.state === "walk") {
     ctx.fillStyle = "rgba(0,0,0,0.3)";
@@ -1778,6 +1884,11 @@ function render(now) {
     if (seg.fg >= 0.99 || s1.w <= 0) continue;
     const needClip = Math.max(s1.y, seg.p2.screen.y) > seg.clip;
     if (needClip) { ctx.save(); ctx.beginPath(); ctx.rect(-40, 0, W + 80, seg.clip); ctx.clip(); }
+    if (seg.stains) for (const st of seg.stains) {   // on the road, under everything else
+      const spct = clamp((st.z - idx * SEG_LEN) / SEG_LEN, 0, 1);
+      const sw2 = lerp(s1.w, seg.p2.screen.w, spct);
+      drawStain(lerp(s1.x, seg.p2.screen.x, spct) + sw2 * st.off, lerp(s1.y, seg.p2.screen.y, spct), sw2, st, seg.fg, pal);
+    }
     for (const sp of seg.sprites) {
       const sx = s1.x + s1.w * sp.offset;
       if (sp.type === "bldgT" || sp.type === "bldgM" || sp.type === "bldgL" || sp.type === "gas") {
@@ -1804,6 +1915,26 @@ function render(now) {
       drawCarSprite(cx, cy, cw2 * 0.42, cw2 * 0.3, hexRGB(car.color), seg.fg, pal.fogC);
     }
     if (needClip) ctx.restore();
+  }
+
+  /* airborne spatter — droplets mid-flight, drawn over the road scene */
+  if (sprays.length) {
+    sprays.sort((a, b) => b.z - a.z);              // far -> near
+    for (const s of sprays) {
+      const idx = segIndexOf(s.z);
+      const sg = segments[idx];
+      if (!sg || sg.fg >= 0.99 || sg.p1.screen.w <= 0) continue;
+      const pct = clamp((s.z - idx * SEG_LEN) / SEG_LEN, 0, 1);
+      const w2 = lerp(sg.p1.screen.w, sg.p2.screen.w, pct);
+      const px = lerp(sg.p1.screen.x, sg.p2.screen.x, pct) + w2 * s.off;
+      const py = lerp(sg.p1.screen.y, sg.p2.screen.y, pct) - s.lift * w2 * 0.00042;
+      if (py > sg.clip) continue;                  // hidden behind a rise
+      const rr = Math.max(0.8, w2 * 0.02 * s.r);
+      ctx.fillStyle = css([128, 13, 17], s.a.toFixed(2));
+      ctx.beginPath();
+      ctx.ellipse(px, py, rr, rr * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   /* the player's car */
