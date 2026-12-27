@@ -1826,7 +1826,7 @@ function render(now) {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (const s of [-1, 1]) {
-      const bx = carCX + s * hw * 0.36, by = carBY - hh * 0.45;
+      const bx = carCX + s * hw * 0.36, by = carBY - hh * 0.06;   // emit from the bumper, near the road
       const tx = carCX + s * hw * 0.30, ty = hy;
       for (const [wf, aw] of layers) {
         const g = ctx.createLinearGradient(bx, by, tx, ty);
