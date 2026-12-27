@@ -536,7 +536,7 @@ extendTrack(3000);
 /* ---------------- traffic ---------------- */
 const CAR_COLORS = ["#d94f4f","#4f7fd9","#e0c04a","#58b06a","#c7c7cf","#8a5fc9","#e08a3c","#4fb8b0"];
 const cars = [];
-const CAR_COUNT = 14;                // light traffic (was 80 in v2, 30 in v3)
+const CAR_COUNT = 8;                 // light traffic (was 80 in v2, 30 in v3, 14, now 8)
 function makeCar(startZ) {
   return {
     z: startZ,
@@ -1615,7 +1615,6 @@ function drawPerson(cx, cy, roadHalfPx, p, fg, pal) {
 }
 
 /* player car — drawn last, always in frame; braking lights up the tail */
-let playerCarK = 0;   // smoothed player-car scale (matches traffic size)
 function drawPlayerCar(cx, yB, k, lean, bounce, braking) {
   const w = 150 * k, h = 92 * k;
   ctx.save();
@@ -1771,7 +1770,6 @@ function render(now) {
   }
 
   /* scenery + traffic, far -> near */
-  let widestCarW = 0;
   for (let n = DRAW_DIST - 1; n >= 0; n--) {
     const idx = baseIdx + n;
     if (idx >= segments.length) break;
@@ -1803,9 +1801,7 @@ function render(now) {
       const cw2 = lerp(s1.w, seg.p2.screen.w, pct);
       const cx = lerp(s1.x, seg.p2.screen.x, pct) + cw2 * car.offset;
       const cy = lerp(s1.y, seg.p2.screen.y, pct);
-      const carW = cw2 * 0.42;
-      if (carW > widestCarW) widestCarW = carW;
-      drawCarSprite(cx, cy, carW, cw2 * 0.3, hexRGB(car.color), seg.fg, pal.fogC);
+      drawCarSprite(cx, cy, cw2 * 0.42, cw2 * 0.3, hexRGB(car.color), seg.fg, pal.fogC);
     }
     if (needClip) ctx.restore();
   }
@@ -1814,13 +1810,10 @@ function render(now) {
   const steerLean = clamp(lastTotalSteer, -1, 1);
   const bounce = Math.sin(bumpPhase * 9) * shake * 4 * HK + Math.sin(now * 0.02) * speedPct * 1.5 * HK;
   const braking = (isDown("arrowdown", "s") || handbrake) && speed > 10;
-  /* Player scale: base follows screen WIDTH (traffic sizes with W too),
-     then bumped so it's never smaller than the widest car drawn this frame. */
-  const pkBase = clamp(W / 960, 0.9, 2.6);
-  let pk = pkBase;
-  if (widestCarW > 0) pk = Math.max(pkBase, clamp(widestCarW * 1.05 / 150, 0.9, 3.2));
-  playerCarK = playerCarK > 0 ? playerCarK + (pk - playerCarK) * 0.08 : pk;
-  drawPlayerCar(W / 2, H - 40 * HK, playerCarK, steerLean, bounce, braking);
+  /* Player scale: fixed, tracks screen WIDTH (traffic sizes with W too) and sits
+     ~40% above normal traffic so it never reads as small. Constant — no popping. */
+  const pk = clamp(1.4 * W / 960, 1.2, 3.4);
+  drawPlayerCar(W / 2, H - 40 * HK, pk, steerLean, bounce, braking);
 
   ctx.restore();   // drops the shake translate + impairment filter
 
