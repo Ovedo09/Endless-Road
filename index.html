@@ -1813,6 +1813,32 @@ function render(now) {
   /* Player scale: fixed, tracks screen WIDTH (traffic sizes with W too) and sits
      ~40% above normal traffic so it never reads as small. Constant — no popping. */
   const pk = clamp(1.4 * W / 960, 1.2, 3.4);
+  /* headlights: two warm beams reaching forward toward the horizon, strongest at night.
+     Additive blend, drawn BEFORE the car so the body hides where they start. */
+  {
+    const hw = 150 * pk, hh = 92 * pk;
+    const carCX = W / 2, carBY = H - 40 * HK + bounce;
+    const hy = H * 0.44;                       // approximate horizon
+    const a = 0.10 + 0.55 * night;             // faint by day, strong at night
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const s of [-1, 1]) {
+      const bx = carCX + s * hw * 0.36, by = carBY - hh * 0.45;
+      const tx = carCX + s * hw * 0.16, ty = hy;
+      const g = ctx.createLinearGradient(bx, by, tx, ty);
+      g.addColorStop(0, `rgba(255,240,190,${(0.5 * a).toFixed(3)})`);
+      g.addColorStop(1, "rgba(255,240,190,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.06, by);
+      ctx.lineTo(bx + hw * 0.06, by);
+      ctx.lineTo(tx + hw * 0.05, ty);
+      ctx.lineTo(tx - hw * 0.05, ty);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   drawPlayerCar(W / 2, H - 40 * HK, pk, steerLean, bounce, braking);
 
   ctx.restore();   // drops the shake translate + impairment filter
